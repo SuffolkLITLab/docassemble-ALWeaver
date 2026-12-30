@@ -2977,10 +2977,11 @@ class DAFieldList(DAList):
         people = set()
         # guessed prefix -> the distinct person-ish suffixes seen for it
         guessed: Dict[str, Set[str]] = defaultdict(set)
-        if custom_only:
-            suffixes_to_use = set(people_suffixes_map.keys()) - set(["_name"])
-        else:
-            suffixes_to_use = people_suffixes_map.keys()
+        suffixes_to_use = [
+            suffix
+            for suffix in people_suffixes_map
+            if not custom_only or suffix != "_name"
+        ]
         match_pdf_person_suffixes = r"(.+?)(?:(" + "$)|(".join(suffixes_to_use) + "$))"
         for field in self:
             # fields are currently tuples for PDF and strings for docx
@@ -3142,7 +3143,12 @@ class DAFieldList(DAList):
     def mark_people_as_builtins(self, people_list: Iterable[str]) -> None:
         """Scan the list of fields and see if any of them should be renamed
         or marked as built-ins given the list of new, custom prefixes."""
-        people_list = list(people_list)
+        # The prefix regex takes its first match. Inferred names come from a
+        # set, so match patient_agent before patient. Keep explicit precedence.
+        if isinstance(people_list, (set, frozenset)):
+            people_list = sorted(people_list, key=lambda name: (-len(name), name))
+        else:
+            people_list = list(people_list)
         singleton_names = {
             name for name in people_list if self._is_single_docx_person(name)
         }
@@ -7781,7 +7787,7 @@ def find_package_data(where='.', package='', exclude=standard_exclude, exclude_d
     stack = [(convert_path(where), '', package)]
     while stack:
         where, prefix, package = stack.pop(0)
-        for name in os.listdir(where):
+        for name in sorted(os.listdir(where)):
             fn = os.path.join(where, name)
             if os.path.isdir(fn):
                 bad_name = False
@@ -7871,66 +7877,48 @@ machine learning training files, and other source files.
 # Template directory
 This directory is used to store templates.
 """
-    # Write the standard files
-    zip_obj.writestr(os.path.join(pkg_path_prefix, "LICENSE"), licensetext)
-    zip_obj.writestr(os.path.join(pkg_path_prefix, "MANIFEST.in"), manifestin)
-    zip_obj.writestr(os.path.join(pkg_path_prefix, "README.md"), readme)
-    zip_obj.writestr(os.path.join(pkg_path_prefix, "setup.cfg"), setupcfg)
-    zip_obj.writestr(os.path.join(pkg_path_prefix, "setup.py"), setuppy)
-    zip_obj.writestr(os.path.join(pkg_path_init_prefix, "__init__.py"), initpy)
-    zip_obj.writestr(
-        os.path.join(pkg_path_deep_prefix, "__init__.py"),
-        ("__version__ = " + repr(info.get("version", "")) + "\n"),
-    )
-    zip_obj.writestr(
-        os.path.join(pkg_path_questions_prefix, "README.md"), templatereadme
-    )
-    zip_obj.writestr(os.path.join(pkg_path_sources_prefix, "README.md"), sourcesreadme)
-    zip_obj.writestr(os.path.join(pkg_path_static_prefix, "README.md"), staticreadme)
-    zip_obj.writestr(
-        os.path.join(pkg_path_templates_prefix, "README.md"), templatesreadme
-    )
 
-    # Modules
-    for file in folders_and_files.get("modules", []):
-        try:
-            zip_obj.write(
-                file.path(), os.path.join(pkg_path_deep_prefix, file.filename)
-            )
-        except:
-            log("Unable to add file " + repr(file))
-    # Templates
-    for file in folders_and_files.get("templates", []):
-        try:
-            zip_obj.write(
-                file.path(), os.path.join(pkg_path_templates_prefix, file.filename)
-            )
-        except:
-            log("Unable to add file " + repr(file))
-    # sources
-    for file in folders_and_files.get("sources", []):
-        try:
-            zip_obj.write(
-                file.path(), os.path.join(pkg_path_sources_prefix, file.filename)
-            )
-        except:
-            log("Unable to add file " + repr(file))
-    # static
-    for file in folders_and_files.get("static", []):
-        try:
-            zip_obj.write(
-                file.path(), os.path.join(pkg_path_static_prefix, file.filename)
-            )
-        except:
-            log("Unable to add file " + repr(file))
-    # questions
-    for file in folders_and_files.get("questions", []):
-        try:
-            zip_obj.write(
-                file.path(), os.path.join(pkg_path_questions_prefix, file.filename)
-            )
-        except:
-            log("Unable to add file " + repr(file))
+    # Use ZipInfo's fixed epoch for generated text and copied files alike.
+    # Wall-clock time and temporary file mtimes would change every download.
+    def write_text(directory: str, filename: str, text: str) -> None:
+        zip_obj.writestr(zipfile.ZipInfo(os.path.join(directory, filename)), text)
+
+    write_text(pkg_path_prefix, "LICENSE", licensetext)
+    write_text(pkg_path_prefix, "MANIFEST.in", manifestin)
+    write_text(pkg_path_prefix, "README.md", readme)
+    write_text(pkg_path_prefix, "setup.cfg", setupcfg)
+    write_text(pkg_path_prefix, "setup.py", setuppy)
+    write_text(pkg_path_init_prefix, "__init__.py", initpy)
+    write_text(
+        pkg_path_deep_prefix,
+        "__init__.py",
+        "__version__ = " + repr(info.get("version", "")) + "\n",
+    )
+    write_text(pkg_path_questions_prefix, "README.md", templatereadme)
+    write_text(pkg_path_sources_prefix, "README.md", sourcesreadme)
+    write_text(pkg_path_static_prefix, "README.md", staticreadme)
+    write_text(pkg_path_templates_prefix, "README.md", templatesreadme)
+
+    for section, directory in (
+        ("modules", pkg_path_deep_prefix),
+        ("templates", pkg_path_templates_prefix),
+        ("sources", pkg_path_sources_prefix),
+        ("static", pkg_path_static_prefix),
+        ("questions", pkg_path_questions_prefix),
+    ):
+        for file in folders_and_files.get(section, []):
+            try:
+                path = file.path()
+                entry = zipfile.ZipInfo.from_file(
+                    path,
+                    os.path.join(directory, file.filename),
+                    strict_timestamps=False,
+                )
+                entry.date_time = (1980, 1, 1, 0, 0, 0)
+                with open(path, "rb") as src, zip_obj.open(entry, "w") as dest:
+                    shutil.copyfileobj(src, dest)
+            except Exception:
+                log("Unable to add file " + repr(file))
 
     zip_obj.close()
     zip_download.commit()

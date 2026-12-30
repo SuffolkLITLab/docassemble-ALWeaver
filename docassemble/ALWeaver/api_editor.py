@@ -1867,9 +1867,9 @@ def _local_template_field_names(path: str) -> List[str]:
 
         names = [str(field[0]) for field in (read_fields(path) or [])]
     else:
-        from .interview_generator import docx_template_text, get_docx_variables
+        from .interview_generator import docx_template_text, docx_variables_in_order
 
-        names = [str(name) for name in get_docx_variables(docx_template_text(path))]
+        return docx_variables_in_order(docx_template_text(path))
     return list(dict.fromkeys(names))
 
 

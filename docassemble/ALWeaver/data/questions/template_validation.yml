@@ -600,7 +600,7 @@ subquestion: |
 
   These are the lines that look like they contain PDF variable names:
 
-  % for match in pdf_variable_name_in_docx_matches:
+  % for match in sorted(pdf_variable_name_in_docx_matches):
   * `${ match[0] }`, did you mean `${ match[1] }`?
   % endfor
 
@@ -629,7 +629,7 @@ subquestion: |
 
   These are the variables that have a special meaning:
 
-  % for match in reserved_names_in_docx:
+  % for match in sorted(reserved_names_in_docx):
   * `${ match }`
   % endfor
 
@@ -649,7 +649,7 @@ question: |
 subquestion: |
   These variable names are all reserved keywords or identifiers in Python:
 
-  % for kw in keywords_in_docx:
+  % for kw in sorted(keywords_in_docx):
   * `${ kw }`
   % endfor
 

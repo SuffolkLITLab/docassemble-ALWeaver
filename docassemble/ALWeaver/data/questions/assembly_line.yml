@@ -1511,7 +1511,7 @@ code: |
 code: |
   # Build the dynamic question code to ask about people quantities
   temp_people_quantity_question = []
-  for person in person_candidates:
+  for person in sorted(person_candidates):
     temp_people_quantity_question.append(
       {
         "How many **"

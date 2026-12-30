@@ -7051,10 +7051,12 @@ class TestTemplateFieldReadWithoutInterview(unittest.TestCase):
             path = Path(directory) / "binary.docx"
             document = Document()
             document.add_paragraph("Name: {{ old_name }}")
+            document.add_paragraph("Also: {{ another_name }}")
             document.add_paragraph("Again: {{ old_name }}")
             document.save(str(path))
             self.assertEqual(
-                api_editor._local_template_field_names(str(path)), ["old_name"]
+                api_editor._local_template_field_names(str(path)),
+                ["old_name", "another_name"],
             )
             with (
                 patch.object(

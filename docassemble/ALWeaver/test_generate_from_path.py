@@ -1593,6 +1593,48 @@ class TestMultipleTemplates(unittest.TestCase):
         )
         return result, Path(result.yaml_path).read_text(encoding="utf-8")
 
+    def test_repeated_packages_ignore_mtimes_and_keep_document_order(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            first = _build_pdf_with_fields(
+                os.path.join(tmpdir, "zebra.pdf"),
+                ["agent_child1_name_first", "agent1_name_first"],
+            )
+            second = _build_pdf_with_fields(
+                os.path.join(tmpdir, "apple.pdf"), ["apple_note"]
+            )
+
+            def generate(timestamp):
+                os.utime(first, (timestamp, timestamp))
+                result = generate_interview_from_path(
+                    first,
+                    output_dir=tmpdir,
+                    additional_templates=[second],
+                    categories="['ZZ', 'AA', 'ZZ']",
+                    include_next_steps=False,
+                )
+                with zipfile.ZipFile(result.package_zip_path) as package:
+                    names = package.namelist()
+                    self.assertEqual(
+                        [Path(name).name for name in names if name.endswith(".pdf")],
+                        ["zebra.pdf", "apple.pdf"],
+                    )
+                    yaml_name = next(name for name in names if name.endswith(".yml"))
+                    self.assertEqual(
+                        package.read(yaml_name), Path(result.yaml_path).read_bytes()
+                    )
+                    self.assertIn('tags:\n    - "AA"\n    - "ZZ"\n', result.yaml_text)
+                    self.assertIn("elements=[zebra, apple]", result.yaml_text)
+                    self.assertIn("agent_child[0].name.first", result.yaml_text)
+                    self.assertTrue(
+                        all(
+                            entry.date_time == (1980, 1, 1, 0, 0, 0)
+                            for entry in package.infolist()
+                        )
+                    )
+                return Path(result.package_zip_path).read_bytes()
+
+            self.assertEqual(generate(0), generate(1700000000))
+
     def test_every_template_contributes_fields_and_an_attachment(self):
         _result, yaml_text = self._draft(
             [

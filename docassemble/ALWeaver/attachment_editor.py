@@ -450,6 +450,8 @@ def remove_attachment(source: str, document_name: str) -> str:
     if not targets:
         return source
     root = yaml.compose(source)
+    if not isinstance(root, MappingNode):
+        raise ValueError("This block has no editable attachment mapping.")
     key, attachment = next(
         (key, value)
         for key, value in root.value
