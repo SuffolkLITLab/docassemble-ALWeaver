@@ -24,6 +24,49 @@ from .playground_publish import (
 
 
 class test_playground_publish(unittest.TestCase):
+    def test_creation_license_follows_project_until_manifest_sets_one(self):
+        for choice, expected in [
+            ({}, "MIT License"),
+            ({"license_choice": "MIT"}, "MIT License"),
+            ({"license_choice": "All rights reserved"}, "All rights reserved"),
+        ]:
+            with self.subTest(choice=choice), tempfile.TemporaryDirectory() as root:
+
+                class Area:
+                    def __init__(self, uid, fix, section):
+                        self.directory = os.path.join(root, section)
+
+                    def finalize(self):
+                        pass
+
+                with patch.object(playground_publish, "create_saved_file", Area):
+                    playground_publish.create_project(7, "Forms", **choice)
+                    interview = Path(root, "playground", "Forms", "main.yml")
+                    original = b'# keep this comment\nquestion: "Ready?"\n'
+                    interview.write_bytes(original)
+                    args = dict(
+                        user_id=7, project_name="Forms", package_name="DifferentName"
+                    )
+                    preview = prepare_project_github_package(
+                        **args, persist_manifest=False
+                    )
+                    self.assertEqual(preview["manifest"]["license"], expected)
+                    saved = prepare_project_github_package(**args)
+                    manifest = Path(saved["manifest_path"])
+                    self.assertEqual(
+                        yaml.safe_load(manifest.read_text())["license"], expected
+                    )
+                    manifest.write_text('license: "Apache-2.0"\n')
+                    regenerated = prepare_project_github_package(**args)
+                    self.assertEqual(regenerated["manifest"]["license"], "Apache-2.0")
+                    self.assertEqual(interview.read_bytes(), original)
+
+    def test_invalid_license_creates_no_files(self):
+        with patch.object(playground_publish, "create_saved_file") as storage:
+            with self.assertRaisesRegex(ValueError, "Choose MIT"):
+                playground_publish.create_project(7, "Forms", license_choice="unknown")
+            storage.assert_not_called()
+
     def test_github_project_name_follows_repository_and_branch(self):
         self.assertEqual(
             github_project_name("docassemble-ALWeaver", "main"), "ALWeaverMain"

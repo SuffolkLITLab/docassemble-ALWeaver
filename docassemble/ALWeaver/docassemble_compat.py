@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from copy import copy
 from dataclasses import dataclass, field
 import base64
 import importlib
@@ -21,6 +22,7 @@ import tarfile
 import pathlib
 import threading
 import time
+import zipfile
 from typing import (
     IO,
     Any,
@@ -1269,7 +1271,7 @@ def is_github_package_path(path: str) -> bool:
         or re.fullmatch(r"docassemble/[^/]+/[^/]+\.py", path)
         # Weaver keeps its workflow and dependency settings in step with
         # these repository files.
-        or path in {"pyproject.toml", "setup.py"}
+        or path in {"pyproject.toml", "setup.py", "LICENSE"}
         or re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", path)
     )
 
@@ -1956,6 +1958,46 @@ def _github_tree_blobs(
     ]
 
 
+def _original_license(info: Mapping[str, Any]) -> Optional[bytes]:
+    """An explicit subsequent manifest edit supersedes the imported file."""
+    saved = info.get("weaver_imported_license")
+    if (
+        isinstance(saved, dict)
+        and isinstance(saved.get("name"), str)
+        and saved["name"] == info.get("license")
+    ):
+        try:
+            return base64.b64decode(saved["content_b64"], validate=True)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(
+                "Cannot read the saved LICENSE. Check the package manifest."
+            ) from exc
+    return None
+
+
+def _replace_zip_license(archive: IO[bytes], package: str, notice: bytes) -> IO[bytes]:
+    """Copy the native archive, keeping member metadata and only replacing LICENSE."""
+    output = tempfile.TemporaryFile()
+    try:
+        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(output, "w") as target:
+            license_path = f"docassemble-{package}/LICENSE"
+            for entry in source.infolist():
+                if entry.filename == license_path:
+                    target.writestr(copy(entry), notice)
+                else:
+                    with source.open(entry) as reader, target.open(
+                        copy(entry), "w"
+                    ) as writer:
+                        shutil.copyfileobj(reader, writer)
+            if license_path not in source.namelist():
+                target.writestr(license_path, notice)
+        output.seek(0)
+        return output
+    except BaseException:
+        output.close()
+        raise
+
+
 def build_project_zip(
     *,
     package: str,
@@ -1978,6 +2020,8 @@ def build_project_zip(
         "its Playground ZIP builder",
     )
     info = dict(package_info)
+    notice = _original_license(info)
+    info.pop("weaver_imported_license", None)
     info.setdefault("modtime", time.time())
     author = {
         "id": user_id,
@@ -1988,6 +2032,9 @@ def build_project_zip(
     archive = builder(package, info, author, "UTC", current_project=project)
     try:
         archive.seek(0)
+        if notice is not None:
+            with archive:
+                return _replace_zip_license(archive, package, notice)
     except BaseException:
         archive.close()
         raise
@@ -2019,6 +2066,8 @@ def build_github_package_snapshot(
         "its Playground package builder",
     )
     package_data = dict(package_info)
+    original_license = _original_license(package_data)
+    package_data.pop("weaver_imported_license", None)
     manifest_path = str(manifest_path or "")
     if manifest_path and os.path.isfile(manifest_path):
         package_data["modtime"] = os.path.getmtime(manifest_path)
@@ -2051,6 +2100,8 @@ def build_github_package_snapshot(
             raise DocassembleCompatibilityError(
                 "Docassemble did not create the GitHub package directory"
             )
+        if original_license is not None:
+            pathlib.Path(packagedir, "LICENSE").write_bytes(original_license)
         for relative_path, content in (extra_repository_files or {}).items():
             normalized_path = posixpath.normpath(str(relative_path).replace("\\", "/"))
             if (

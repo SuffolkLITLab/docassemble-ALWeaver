@@ -1009,6 +1009,18 @@ class TestEditorFrontend(unittest.TestCase):
                 self.assertIn("window.daNewEditor = daNewEditor", result.stdout)
                 self.assertIn("this.ev = ev", result.stdout)
 
+    def test_package_license_choice(self):
+        source = (Path(__file__).parent / "data/static/editor.js").read_text()
+        self.assertIn('for="new-project-license">Package license', source)
+        self.assertIn('aria-describedby="new-project-license-help"', source)
+        self.assertIn('id="new-project-license-help"', source)
+        self.assertIn(
+            '<option value="MIT">MIT</option><option value="All rights reserved">All rights reserved</option>',
+            source,
+        )
+        self.assertIn("formData.append('license', packageLicense)", source)
+        self.assertIn("license: packageLicense", source)
+
     def test_primary_filename_toggle(self):
         source = (Path(__file__).parent / "data/static/editor.js").read_text()
         self.assertIn('id="new-project-main-filename" checked', source)
