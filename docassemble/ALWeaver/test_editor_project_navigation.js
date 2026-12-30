@@ -19,6 +19,13 @@ const context = {
 };
 vm.createContext(context);
 for (const name of [
+  'projectSearchElement',
+  'setProjectSearchStatus',
+  'initProjectSearch',
+  'invalidateProjectSearchPreview',
+  'openSourceProjectSearch',
+  'updateProjectSearchMode',
+  'projectSearchIsVariableMode',
   '_accordionSection',
   'getProjectCardMenuHtml',
   'renderProjectSelector',
@@ -73,7 +80,6 @@ context.state.projectSearchQuery = 'does not exist';
 context.renderProjectSelector();
 assert.deepEqual(cards(), []);
 assert.ok(canvas.innerHTML.includes('No projects matched your search.'));
-console.log('Project navigation regression tests passed');
 
 // The top-left menu offers four actual recent visits, followed by all projects.
 const recentMenu = { innerHTML: '' };
@@ -153,3 +159,65 @@ assert.deepEqual(opened, ['Two']);
 assert.deepEqual(deferred, ['switch projects']);
 clickProjectCard('One', false);
 assert.deepEqual(opened, ['Two', 'One']);
+
+// Reopening search in another project must not revive the idle banner.
+const status = { querySelector: () => null };
+const title = {};
+let openSearch;
+const events = {};
+let searchFocus;
+const controls = {
+  'project-search-modal': {
+    addEventListener: (name, handler) => { events[name] = handler; },
+  },
+  'project-search-query': { addEventListener() {}, focus: () => { searchFocus = 'query'; } },
+  'project-search-variable': { addEventListener() {} },
+  'project-search-replacement': {
+    addEventListener() {},
+    setAttribute(key, value) { this[key] = value; },
+    removeAttribute(key) { delete this[key]; },
+    focus() { searchFocus = 'replacement'; },
+  },
+  'project-search-word': { addEventListener() {} },
+  'project-search-case': { addEventListener() {} },
+  'project-search-status': status,
+  'project-search-title': title,
+  'btn-project-search': {
+    addEventListener: (event, handler) => {
+      if (event === 'click') openSearch = handler;
+    },
+  },
+};
+context.document.getElementById = (id) => controls[id];
+context._projectSearchData = null;
+context.updateProjectSearchSelection = () => {};
+context.getOrCreateBootstrapModal = () => ({
+  show() {
+    events['show.bs.modal']();
+    events['shown.bs.modal']();
+  },
+});
+context.initProjectSearch();
+context._projectSearchData = { project: 'One' };
+context.setProjectSearchStatus('Results were capped.', 'warning');
+openSearch();
+assert.equal(searchFocus, 'query');
+assert.match(status.className, /alert-warning/);
+assert.equal(status.textContent, 'Results were capped.');
+context.state.project = 'Two';
+openSearch();
+assert.equal(title.textContent, 'Find and replace — Two');
+assert.equal(status.textContent, '');
+assert.equal(status.className, '');
+context.setProjectSearchStatus('2 matches in 1 file.');
+assert.match(status.className, /alert-secondary/);
+context._projectSearchData = { project: 'Two' };
+controls['btn-project-search'].click = openSearch;
+context.openSourceProjectSearch('tree_name', true);
+assert.equal(status.textContent, '');
+assert.equal(searchFocus, 'replacement');
+assert.equal(
+  controls['project-search-replacement']['aria-describedby'],
+  'project-search-mode-help',
+);
+console.log('Project navigation regression tests passed');

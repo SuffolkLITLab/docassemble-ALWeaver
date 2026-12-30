@@ -571,10 +571,7 @@
   <div class="modal-dialog modal-xl modal-dialog-scrollable">
     <div class="modal-content">
       <div class="modal-header">
-        <div>
-          <div class="editor-tiny">Current project</div>
-          <h5 class="modal-title mt-1" id="project-search-title">Find and replace</h5>
-        </div>
+        <h5 class="modal-title text-break" id="project-search-title">Find and replace</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
@@ -583,7 +580,7 @@
             <div class="col-lg-5">
               <label class="form-label editor-tiny" for="project-search-query">Find</label>
               <input class="form-control form-control-sm font-monospace" id="project-search-query"
-                     autocomplete="off" required>
+                     aria-describedby="project-search-mode-help" autocomplete="off" required>
             </div>
             <div class="col-lg-5">
               <label class="form-label editor-tiny" for="project-search-replacement">Replace with</label>
@@ -610,12 +607,11 @@
               <span class="form-check-label small">Safe variable refactor</span>
             </label>
           </div>
-          <div class="form-text" id="project-search-mode-help">
+          <div class="form-text" id="project-search-mode-help" aria-live="polite">
             Searches interview YAML, templates, modules, static text, and sources. Binary files are skipped.
           </div>
         </form>
-        <div class="alert alert-secondary py-2 mt-3 mb-0" id="project-search-status"
-             role="status" aria-live="polite">Enter text to search the current project.</div>
+        <div id="project-search-status" role="status" aria-live="polite"></div>
         <div class="editor-project-search-results mt-3" id="project-search-results"></div>
       </div>
       <div class="modal-footer justify-content-between">

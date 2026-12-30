@@ -6240,7 +6240,9 @@
   function setProjectSearchStatus(message, kind) {
     var status = projectSearchElement('project-search-status');
     if (!status) return;
-    status.className = 'alert py-2 mt-3 mb-0 alert-' + (kind || 'secondary');
+    status.className = message
+      ? 'alert py-2 mt-3 mb-0 alert-' + (kind || 'secondary')
+      : '';
     status.textContent = message;
   }
 
@@ -6258,14 +6260,28 @@
     if (caseControl) caseControl.disabled = variableMode;
     if (wordControl) wordControl.disabled = variableMode;
     if (help) {
-      help.textContent = variableMode
+      var modeHelp = variableMode
         ? 'Renames recognized variable references in every interview YAML file. Display text is left alone; ambiguous references stop the whole refactor.'
         : 'Searches interview YAML, templates, modules, static text, and sources. Binary files are skipped.';
+      if (help.textContent.trim() !== modeHelp) help.textContent = modeHelp;
     }
     if (replaceButton)
       replaceButton.textContent = variableMode
         ? 'Rename safely'
         : 'Replace selected';
+    var replacement = projectSearchElement('project-search-replacement');
+    if (replacement) {
+      if (variableMode)
+        replacement.setAttribute(
+          'aria-describedby',
+          'project-search-mode-help',
+        );
+      else replacement.removeAttribute('aria-describedby');
+    }
+    // Discard the count with its preview, but keep replacement recovery links.
+    var status = projectSearchElement('project-search-status');
+    if (_projectSearchData && status && !status.querySelector('button'))
+      setProjectSearchStatus('');
     _projectSearchData = null;
     var results = projectSearchElement('project-search-results');
     if (results) results.innerHTML = '';
@@ -6755,16 +6771,14 @@
 
   function openSourceProjectSearch(name, rename) {
     var open = projectSearchElement('btn-project-search');
-    if (open) open.click();
     projectSearchElement('project-search-query').value = name;
     projectSearchElement('project-search-variable').checked = Boolean(rename);
     projectSearchElement('project-search-replacement').value = '';
     projectSearchElement('project-search-word').checked = true;
     projectSearchElement('project-search-case').checked = true;
-    invalidateProjectSearchPreview();
     updateProjectSearchMode();
-    if (rename) projectSearchElement('project-search-replacement').focus();
-    else runProjectSearch();
+    if (open) open.click();
+    if (!rename) runProjectSearch();
   }
 
   function initProjectSearch() {
@@ -6777,6 +6791,36 @@
     var wordControl = projectSearchElement('project-search-word');
     var results = projectSearchElement('project-search-results');
     var replaceButton = projectSearchElement('project-search-replace');
+    var dialog = projectSearchElement('project-search-modal');
+    if (dialog) {
+      var opener;
+      dialog.addEventListener('show.bs.modal', function () {
+        opener =
+          document.activeElement === document.body
+            ? openButton
+            : document.activeElement;
+      });
+      dialog.addEventListener('shown.bs.modal', function () {
+        // A rename with the old name filled in needs a replacement first.
+        var target =
+          projectSearchIsVariableMode() &&
+          queryControl &&
+          queryControl.value &&
+          replacementControl &&
+          !replacementControl.value
+            ? replacementControl
+            : queryControl;
+        if (target) target.focus();
+      });
+      dialog.addEventListener('hidden.bs.modal', function () {
+        var active = document.activeElement;
+        if (
+          opener &&
+          (!active || active === document.body || dialog.contains(active))
+        )
+          opener.focus();
+      });
+    }
     if (openButton)
       openButton.addEventListener('click', function () {
         if (!state.project) {
@@ -6789,19 +6833,12 @@
         ) {
           _projectSearchData = null;
           if (results) results.innerHTML = '';
-          setProjectSearchStatus(
-            'Enter text to search the current project.',
-            'secondary',
-          );
+          setProjectSearchStatus('');
         }
         var title = projectSearchElement('project-search-title');
         if (title) title.textContent = 'Find and replace — ' + state.project;
         var modal = getOrCreateBootstrapModal('project-search-modal');
         if (modal) modal.show();
-        setTimeout(function () {
-          var query = projectSearchElement('project-search-query');
-          if (query) query.focus();
-        }, 150);
         updateProjectSearchSelection();
       });
     if (form)
