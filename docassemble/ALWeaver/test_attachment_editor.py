@@ -13,6 +13,26 @@ from .attachment_editor import (
 
 
 class TestAttachmentMappings(unittest.TestCase):
+    def test_removing_last_attachment_preserves_surrounding_source(self):
+        source = """question: "Keep this"  # author comment
+attachment:
+  variable name: petition[i]
+  valid formats:
+    - pdf
+
+under: 'Keep this too'
+"""
+        self.assertEqual(
+            remove_attachment(source, "petition"),
+            """question: "Keep this"  # author comment
+
+under: 'Keep this too'
+""",
+        )
+        for invalid in ("", "# empty", "- attachment"):
+            with self.assertRaises(ValueError):
+                remove_attachment(invalid, "petition")
+
     def test_removing_one_of_multiple_attachments_preserves_question_and_other(self):
         source = """question: Your documents
 attachments:
