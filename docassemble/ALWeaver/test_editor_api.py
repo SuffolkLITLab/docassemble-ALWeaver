@@ -5855,6 +5855,25 @@ class TestOrderBlockLookup(unittest.TestCase):
         self.assertNotEqual(saved["id"], handle)
         self.assertEqual(response.get_json()["data"]["saved_block_id"], saved["id"])
 
+    def test_save_first_step_appends_a_mandatory_order(self):
+        from .editor_utils import parse_interview_yaml, parse_order_code
+
+        self.SOURCE = "---\nid: tree\nquestion: Which tree?\nfield: tree_name\n"
+        response, writer = self._post_order_edit(
+            "/al/editor/api/order", {"steps": parse_order_code("tree_name\n")}
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        writer.assert_called_once()
+        self.assertEqual(
+            response.get_json()["data"]["order_block_id"], "interview_order"
+        )
+        updated = writer.call_args.args[-1]
+        self.assertTrue(updated.startswith(self.SOURCE))
+        _, order = parse_interview_yaml(updated)["blocks"]
+        self.assertEqual(order["id"], "interview_order")
+        self.assertIs(order["data"]["mandatory"], True)
+        self.assertEqual(order["data"]["code"].strip(), "tree_name")
+
     def test_save_order_without_id_updates_first_order_in_place(self):
         from .editor_utils import parse_interview_yaml, parse_order_code
 

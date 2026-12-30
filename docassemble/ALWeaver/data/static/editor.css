@@ -1967,6 +1967,29 @@ body {
   outline: none;
 }
 
+.editor-order-timeline-empty .editor-order-insert,
+.editor-order-timeline-empty .editor-order-insert-btn {
+  height: auto;
+  min-height: 44px;
+  color: var(--editor-primary);
+}
+
+.editor-order-timeline-empty .editor-order-insert-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.editor-order-timeline-empty .editor-order-insert-btn:hover span {
+  background: var(--editor-primary);
+  color: white;
+}
+
+.editor-order-timeline-empty summary {
+  min-height: 44px;
+  padding-block: 10px;
+  outline-offset: 2px;
+}
+
 .editor-order-timeline-filtering .editor-order-insert {
   display: none;
 }

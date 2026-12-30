@@ -20049,6 +20049,7 @@
   function applyOrderFilter() {
     var timeline = document.getElementById('order-sortable-list');
     if (!timeline) return;
+    if (state.orderBuilderLoading || !state.orderSteps.length) return;
     var query = String(state.orderFilter || '')
       .trim()
       .toLowerCase();
@@ -20136,6 +20137,10 @@
     // cache that temporary empty state under the newly selected block ID;
     // loadOrderStepsForBlock uses the map to decide whether parsing is needed.
     if (!state.orderBuilderLoading) syncActiveOrderStepMap();
+    var loading = state.orderBuilderLoading;
+    var hasSteps = !loading && state.orderSteps.length > 0;
+    var empty = !loading && !hasSteps;
+    if (empty) state.orderFilter = '';
     var activeOrderBlock = getBlockById(state.activeOrderBlockId);
     var orderTargets = getOrderTargets();
     var html = '<div class="editor-order-shell">';
@@ -20184,36 +20189,43 @@
       '<span class="editor-order-block-name">' +
       esc(activeOrderBlock ? activeOrderBlock.id : 'interview_order') +
       '</span>';
-    html += '<span class="editor-order-spacer" aria-hidden="true"></span>';
-    html +=
-      '<label class="visually-hidden" for="order-step-filter">Filter steps</label>';
-    html +=
-      '<input type="search" class="form-control form-control-sm editor-order-filter" id="order-step-filter" placeholder="Filter steps" value="' +
-      esc(state.orderFilter || '') +
-      '">';
+    if (hasSteps) {
+      html += '<span class="editor-order-spacer" aria-hidden="true"></span>';
+      html +=
+        '<label class="visually-hidden" for="order-step-filter">Filter steps</label>';
+      html +=
+        '<input type="search" class="form-control form-control-sm editor-order-filter" id="order-step-filter" placeholder="Filter steps" value="' +
+        esc(state.orderFilter || '') +
+        '">';
+    }
     html += '</div>';
 
     html +=
-      '<div class="editor-card-body"><div class="editor-order-timeline editor-order-drop-list" id="order-sortable-list" data-order-parent-step-id="" data-order-branch="then">';
-    if (state.orderBuilderLoading) {
+      '<div class="editor-card-body"><div class="editor-order-timeline editor-order-drop-list' +
+      (empty ? ' editor-order-timeline-empty' : '') +
+      '" id="order-sortable-list" data-order-parent-step-id="" data-order-branch="then">';
+    if (loading) {
       html +=
-        '<div class="editor-info-box mb-2"><div class="d-flex align-items-center gap-2"><div class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></div><div>Loading interview order...</div></div></div>';
+        '<div class="editor-info-box mb-2"><div class="d-flex align-items-center gap-2" role="status"><div class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></div><div>Loading interview order...</div></div></div>';
+    } else {
+      html += renderOrderStepTree(state.orderSteps, 0, '', 'then');
     }
-    html += renderOrderStepTree(state.orderSteps, 0, '', 'then');
-    html +=
-      '<p class="text-muted small editor-order-filter-empty" id="order-filter-empty" hidden>No matching steps.</p>';
-    if (state.orderSteps.length === 0 && !state.orderBuilderLoading) {
-      if (!activeOrderBlock) {
-        html += '<div class="editor-info-box mb-2">';
+    if (hasSteps) {
+      html +=
+        '<p class="text-muted small editor-order-filter-empty" id="order-filter-empty" hidden>No matching steps.</p>';
+    } else if (empty) {
+      if (activeOrderBlock) {
         html +=
-          '<strong>No interview order block found.</strong> To use the order builder, add a mandatory code block with <code>id: interview_order</code> to your interview. ';
-        html += 'For example:';
+          '<p class="text-muted small editor-order-empty-message">No order steps yet.</p>';
+      } else {
+        html += '<div class="editor-info-box mt-2">';
+        html +=
+          'Choose Insert here or Auto-generate to start. <strong>Save order</strong> creates a mandatory <code class="text-reset">interview_order</code> code block.';
+        html += '<details class="mt-2"><summary>Manual YAML example</summary>';
         html +=
           '<pre class="mt-2 mb-0" style="font-size:0.8125rem">---\nid: interview_order\nmandatory: True\ncode: |\n  # Steps will go here\n  interview_order = True</pre>';
-        html += '</div>';
+        html += '</details></div>';
       }
-      html +=
-        '<p class="text-muted small editor-order-empty-message">No order steps yet. Hover the insert target or auto-generate a draft.</p>';
     }
     html += '</div></div></div>';
 
