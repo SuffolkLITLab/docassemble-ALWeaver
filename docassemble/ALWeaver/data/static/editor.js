@@ -78,7 +78,7 @@
     sectionSavedContent: {},
     sectionFileRevisions: {},
     templatesMode: 'files',
-    kilnTests: [],
+    kilnTests: null,
     kilnManagedFilename: 'weaver_it_runs.feature',
     kilnManagedAccessibility: true,
     kilnTestsLoading: false,
@@ -21652,7 +21652,16 @@
     var summary = document.getElementById('kiln-test-sync-summary');
     if (summary) summary.textContent = '';
     var modal = getOrCreateBootstrapModal('kiln-test-sync-modal');
-    if (modal) modal.show();
+    if (modal) {
+      if (options.onHidden) {
+        document
+          .getElementById('kiln-test-sync-modal')
+          .addEventListener('hidden.bs.modal', options.onHidden, {
+            once: true,
+          });
+      }
+      modal.show();
+    }
     if (mode === 'it_runs') {
       var initialAccessibility = accessibilityInput
         ? accessibilityInput.checked
@@ -21660,7 +21669,6 @@
       apiGet('/api/kiln-tests?project=' + encodeURIComponent(state.project))
         .then(function (res) {
           if (!res.success || !res.data) return;
-          state.kilnTests = Array.isArray(res.data.tests) ? res.data.tests : [];
           state.kilnManagedFilename =
             res.data.managed_test_filename || 'weaver_it_runs.feature';
           if (typeof res.data.managed_accessibility_enabled === 'boolean') {
@@ -21725,6 +21733,7 @@
             ? error.message
             : 'Unable to save the ALKiln test.',
         );
+        if (apply) apply.focus();
       });
   }
 
@@ -21738,17 +21747,19 @@
     state.kilnTestsLoading = true;
     state.kilnTestsError = '';
     renderTestsOverview();
+    // Opening New during loading also fetches this URL for the dialog.
     return apiGet(
       '/api/kiln-tests?project=' + encodeURIComponent(state.project),
+      { staleKey: 'kiln-tests-overview' },
     )
       .then(function (res) {
         if (!isCurrentTests()) return;
-        if (!res.success || !res.data) {
+        if (!res.success || !res.data || !Array.isArray(res.data.tests)) {
           throw new Error(
             (res.error && res.error.message) || 'Unable to list tests.',
           );
         }
-        state.kilnTests = Array.isArray(res.data.tests) ? res.data.tests : [];
+        state.kilnTests = res.data.tests;
         state.kilnManagedFilename =
           res.data.managed_test_filename || 'weaver_it_runs.feature';
         if (typeof res.data.managed_accessibility_enabled === 'boolean') {
@@ -21775,17 +21786,32 @@
       });
   }
 
+  function focusNewKilnTest() {
+    var button = canvasContent.querySelector('[data-new-kiln-test]');
+    if (button) button.focus();
+  }
+
   function renderTestsOverview() {
+    var restoreFocus =
+      document.activeElement ===
+      canvasContent.querySelector('[data-new-kiln-test]');
+    var loading =
+      state.kilnTestsLoading || (!state.kilnTestsError && !state.kilnTests);
+    var loaded = !loading && !state.kilnTestsError;
+    var empty = loaded && !state.kilnTests.length;
     var html = '<div class="editor-full-yaml-shell">';
     html += '<div class="editor-full-yaml-header">';
     html +=
       '<div><h2 style="font-weight:700;font-size:1.125rem;margin:0">Tests</h2>';
-    html +=
-      '<p class="text-muted small mb-0 mt-1">Create and keep ALKiln tests in sync with the screens in this interview.</p></div>';
-    html +=
-      '<button type="button" class="btn btn-sm btn-primary" id="btn-new-kiln-test-overview"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>New</button>';
+    if (loaded && !empty)
+      html +=
+        '<p class="text-muted small mb-0 mt-1">Create and keep ALKiln tests in sync with the screens in this interview.</p>';
     html += '</div>';
-    if (state.kilnTestsLoading) {
+    if (!empty)
+      html +=
+        '<button type="button" class="btn btn-sm btn-primary" id="btn-new-kiln-test-overview" data-new-kiln-test><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>New</button>';
+    html += '</div>';
+    if (loading) {
       html +=
         '<div class="editor-secondary-center"><div class="text-muted">Loading tests…</div></div>';
     } else if (state.kilnTestsError) {
@@ -21793,7 +21819,7 @@
         '<div class="alert alert-danger m-3" role="alert">' +
         esc(state.kilnTestsError) +
         '</div>';
-    } else if (!state.kilnTests.length) {
+    } else if (empty) {
       html +=
         '<div class="editor-secondary-center"><div class="editor-secondary-card"><h3 class="h5">No tests yet</h3><p class="text-muted">Create a default ALKiln test containing definitions for every generated screen.</p><button type="button" class="btn btn-primary" data-new-kiln-test><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Create your first test</button></div></div>';
     } else {
@@ -21833,6 +21859,7 @@
     }
     html += '</div>';
     canvasContent.innerHTML = html;
+    if (restoreFocus) focusNewKilnTest();
   }
 
   function openTestsOverview() {
@@ -25600,11 +25627,8 @@
       return;
     }
 
-    if (
-      target.id === 'btn-new-kiln-test-overview' ||
-      target.closest('[data-new-kiln-test]')
-    ) {
-      openKilnTestSyncModal({ mode: 'it_runs' });
+    if (target.closest('[data-new-kiln-test]')) {
+      openKilnTestSyncModal({ mode: 'it_runs', onHidden: focusNewKilnTest });
       return;
     }
 
