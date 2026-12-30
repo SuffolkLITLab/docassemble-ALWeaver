@@ -12,11 +12,11 @@
     dialog.setAttribute('aria-label', 'Interview translations');
     dialog.innerHTML = '<h2 class="h4">Interview translations</h2>' +
       '<p id="translation-scope" role="status" class="text-break">Finding the interview root…</p>' +
-      '<p>Shared wording appears once per language. Other interviews need separate workbooks. Review translations before importing.</p>' +
+      '<p>Shared wording appears once per language. Separate interviews need their own workbooks. Review translations before importing.</p>' +
       '<label for="translation-languages">Language codes, one per line</label><textarea id="translation-languages" class="form-control mb-2" rows="3" aria-describedby="translation-language-help">es</textarea>' +
-      '<p id="translation-language-help" class="small">For example: es (Spanish), fr (French), ar (Arabic). Multiple languages download together as a ZIP file.</p>' +
+      '<p id="translation-language-help" class="small">For example: es (Spanish), fr (French), ar (Arabic). Multiple languages download as a ZIP file. Unzip it before importing.</p>' +
       '<label class="d-block mb-2"><input type="checkbox" id="translation-ai"> Draft translations with AI</label>' +
-      '<p class="small">AI drafting sends interview wording to the configured AI provider and may incur a charge. Review the machine translation before publishing.</p>' +
+      '<p class="small">AI drafting sends interview wording to the configured AI provider and may incur a charge. Have a person review AI drafts before importing or publishing.</p>' +
       '<button type="button" class="btn btn-primary" id="translation-generate">Download workbooks</button>' +
       '<button type="button" class="btn btn-outline-primary" id="translation-context">Download with screen previews (one language)</button>' +
       '<hr><label for="translation-language">Flow report language code</label><input id="translation-language" class="form-control mb-2" value="es" aria-describedby="translation-report-help">' +
@@ -37,14 +37,17 @@
     async function updateScope() {
       // An action can refresh the scope before the opening request finishes.
       var request = ++scopeRequest;
+      if (request > 1) scopeStatus.textContent = 'Finding the interview root…';
       try {
         var state = bridge.getState();
         var scope = checked(await bridge.apiPost('/api/translations/scope', {project: state.project, filename: state.filename}));
         if (request !== scopeRequest) return;
-        scopeStatus.textContent = 'Imports connect to ' + scope.filename + '. Workbooks cover this interview and its included YAML files.';
+        scopeStatus.textContent = 'Imports connect to ' + scope.filename + '. Workbooks cover that interview and its included YAML files.';
         return scope;
       } catch (error) {
-        if (request === scopeRequest) scopeStatus.textContent = error.message || String(error);
+        if (request !== scopeRequest) return;
+        scopeStatus.textContent = 'Could not identify the interview to translate. ' + (error.message || String(error));
+        scopeStatus.scrollIntoView({block: 'nearest'});
       }
     }
     async function run(action) {

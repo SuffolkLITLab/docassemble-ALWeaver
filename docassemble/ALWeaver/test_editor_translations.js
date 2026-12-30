@@ -6,7 +6,7 @@ const elements = {};
 const downloads = [];
 const dialog = {
   setAttribute() {}, addEventListener() {}, showModal() {}, close() {}, remove() {},
-  querySelector(selector) { return elements[selector] ||= {value: '', textContent: '', disabled: false, files: [], checked: false}; },
+  querySelector(selector) { return elements[selector] ||= {value: '', textContent: '', scrollIntoView() {}, disabled: false, files: [], checked: false}; },
   querySelectorAll() { return Object.values(elements); }
 };
 const context = {
@@ -92,11 +92,11 @@ assert.throws(() => api.languageCodes('es ../fr'));
     apiPost: async () => responses.shift()
   });
   await elements['#translation-import'].onclick();
-  assert.strictEqual(elements['#translation-scope'].textContent, 'Multiple entrypoints');
+  assert.match(elements['#translation-scope'].textContent, /Multiple entrypoints/);
   assert.strictEqual(elements['#translation-status'].textContent, '');
   finishOpening({success: true, data: {filename: 'stale.yml'}});
   await new Promise(resolve => setImmediate(resolve));
-  assert.strictEqual(elements['#translation-scope'].textContent, 'Multiple entrypoints');
+  assert.match(elements['#translation-scope'].textContent, /Multiple entrypoints/);
   dialog.querySelector('#translation-upload');
   await elements['#translation-import'].onclick();
   assert.ok(elements['#translation-scope'].textContent.includes('Imports connect to orchard.yml'));
