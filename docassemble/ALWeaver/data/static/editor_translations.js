@@ -11,9 +11,8 @@
     dialog.className = 'p-4 rounded border';
     dialog.setAttribute('aria-label', 'Interview translations');
     dialog.innerHTML = '<h2 class="h4">Interview translations</h2>' +
-      '<p id="translation-scope" role="status">Finding the interview root…</p>' +
-      '<p>This includes the root interview and its included YAML files. Shared wording appears once per language. Separate interviews that are not included need their own translation workbooks.</p>' +
-      '<p>Create workbooks for one or more languages, review their wording, then import them to connect them to this interview.</p>' +
+      '<p id="translation-scope" role="status" class="text-break">Finding the interview root…</p>' +
+      '<p>Shared wording appears once per language. Other interviews need separate workbooks. Review translations before importing.</p>' +
       '<label for="translation-languages">Language codes, one per line</label><textarea id="translation-languages" class="form-control mb-2" rows="3" aria-describedby="translation-language-help">es</textarea>' +
       '<p id="translation-language-help" class="small">For example: es (Spanish), fr (French), ar (Arabic). Multiple languages download together as a ZIP file.</p>' +
       '<label class="d-block mb-2"><input type="checkbox" id="translation-ai"> Draft translations with AI</label>' +
@@ -31,13 +30,22 @@
     var trigger = document.activeElement;
     dialog.addEventListener('close', function () { dialog.remove(); if (trigger) trigger.focus(); });
     dialog.querySelector('#translation-close').onclick = function () { dialog.close(); };
+    var scopeStatus = dialog.querySelector('#translation-scope');
     var status = dialog.querySelector('#translation-status');
     function checked(response) { if (!response.success) throw new Error(response.error.message); return response.data; }
+    var scopeRequest = 0;
     async function updateScope() {
-      var state = bridge.getState();
-      var scope = checked(await bridge.apiPost('/api/translations/scope', {project: state.project, filename: state.filename}));
-      dialog.querySelector('#translation-scope').textContent = 'Interview: ' + scope.filename + ' (and its includes). Imported workbooks connect to ' + scope.filename + '.';
-      return scope;
+      // An action can refresh the scope before the opening request finishes.
+      var request = ++scopeRequest;
+      try {
+        var state = bridge.getState();
+        var scope = checked(await bridge.apiPost('/api/translations/scope', {project: state.project, filename: state.filename}));
+        if (request !== scopeRequest) return;
+        scopeStatus.textContent = 'Imports connect to ' + scope.filename + '. Workbooks cover this interview and its included YAML files.';
+        return scope;
+      } catch (error) {
+        if (request === scopeRequest) scopeStatus.textContent = error.message || String(error);
+      }
     }
     async function run(action) {
       var buttons = dialog.querySelectorAll('button');
@@ -45,7 +53,9 @@
       status.textContent = 'Working…';
       try {
         if (!await bridge.prepareSaved('work with translations')) { status.textContent = 'Cancelled.'; return; }
-        await action(await updateScope());
+        var scope = await updateScope();
+        if (scope) await action(scope);
+        else status.textContent = '';
       } catch (error) { status.textContent = error.message || String(error); }
       finally { buttons.forEach(function (button) { button.disabled = false; }); }
     }
@@ -96,7 +106,7 @@
       bridge.previewFlow(language);
     };
     dialog.showModal();
-    updateScope().catch(function (error) { status.textContent = error.message || String(error); });
+    updateScope();
   }
   root.ALWeaverTranslations = {open: open, languageCodes: languageCodes};
 })(typeof window !== 'undefined' ? window : globalThis);
