@@ -11,6 +11,7 @@ import unittest
 NODE_TESTS = (
     "test_editor_full_screen.js",
     "test_editor_translations.js",
+    "test_editor_tests_overview.js",
     "test_editor_source_tools.js",
     "test_editor_field_labeling.js",
     "test_editor_markdown.js",
