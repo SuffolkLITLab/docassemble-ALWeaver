@@ -2390,6 +2390,7 @@ class TestEditorApiFileCreation(unittest.TestCase):
                 "/al/editor/api/new-project",
                 method="POST",
                 json={
+                    "license": "All rights reserved",
                     "project_name": "PublicForms",
                     "github_url": "https://github.com/OtherOrg/docassemble-PublicForms",
                     "create_test": False,
@@ -2917,6 +2918,7 @@ class TestEditorApiFileCreation(unittest.TestCase):
                         "/al/editor/api/new-project",
                         data={
                             "project_name": "DocxSmoke",
+                            "license": "All rights reserved",
                             "generation_notes": "Demand Letter",
                             "help_source_text": "Demand letter context",
                             "help_page_url": "https://example.com/help",
@@ -2939,7 +2941,9 @@ class TestEditorApiFileCreation(unittest.TestCase):
         self.assertEqual(payload["data"]["project"], "DocxSmoke")
         self.assertEqual(payload["data"]["generated_from"], docx_path.name)
         self.assertEqual(payload["data"]["uploaded_count"], 1)
-        mock_create_project.assert_called_once_with(7, "DocxSmoke")
+        mock_create_project.assert_called_once_with(
+            7, "DocxSmoke", license_choice="All rights reserved"
+        )
         mock_start_job.assert_called_once()
         start_kwargs = mock_start_job.call_args.kwargs
         self.assertEqual(start_kwargs["uid"], 7)
@@ -3714,13 +3718,18 @@ class TestEditorNewProjectPartialArtifacts(unittest.TestCase):
             patch.object(
                 api_editor, "next_available_project_name", return_value="Blank"
             ),
-            patch.object(api_editor, "create_project"),
+            patch.object(api_editor, "create_project") as create,
         ):
             with api_editor.app.test_request_context(
                 "/al/editor/api/new-project",
-                json={"project_name": "Blank", "create_test": False},
+                json={
+                    "project_name": "Blank",
+                    "create_test": False,
+                    "license": "All rights reserved",
+                },
             ):
                 response = api_editor._new_project_from_template(7, "req-1")
+        create.assert_called_once_with(7, "Blank", license_choice="All rights reserved")
         self.assertEqual(response.get_json()["data"]["filename"], "main.yml")
         self.assertEqual(mock_write.call_args.args[2], "main.yml")
         starter_yaml = mock_write.call_args.args[3]

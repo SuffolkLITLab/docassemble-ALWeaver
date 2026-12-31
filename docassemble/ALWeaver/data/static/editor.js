@@ -20431,6 +20431,10 @@
         '<div class="col-md-6"><label class="editor-tiny" for="new-project-default-state">Default state/province (optional)</label>' +
         '<input class="form-control form-control-sm mt-1" id="new-project-default-state" placeholder="MA">' +
         '<div class="text-muted small mt-1">Preselects the state in address questions and sets the jurisdiction.</div></div></div>' +
+        '<div><label class="editor-tiny" for="new-project-license">Package license</label>' +
+        '<select class="form-select form-select-sm mt-1" id="new-project-license" aria-describedby="new-project-license-help">' +
+        '<option value="MIT">MIT</option><option value="All rights reserved">All rights reserved</option></select>' +
+        '<div class="text-muted small mt-1" id="new-project-license-help">Weaver adds the MIT license or an “All rights reserved” notice to the package’s LICENSE file.</div></div>' +
         '<div><label class="editor-tiny" for="new-project-github-user">Associate with this GitHub username</label>' +
         '<select class="form-select form-select-sm mt-1" id="new-project-github-user" disabled><option value="">Loading GitHub accounts…</option></select>' +
         '<div class="text-muted small mt-1">The GitHub user or organization that will own this interview\'s <code>docassemble-</code> repository. Feedback from people using the interview is filed there as GitHub issues.</div></div>' +
@@ -27401,9 +27405,11 @@
         Boolean(allowAiQuestionsInput && allowAiQuestionsInput.checked);
       _showUploadProgressModal('This may take a minute or two. Please wait.');
 
+      var packageLicense = document.getElementById('new-project-license').value;
       if (_uploadedFiles.length > 0) {
         var formData = new FormData();
         formData.append('project_name', projectName);
+        formData.append('license', packageLicense);
         formData.append('generation_notes', notes);
         formData.append('help_source_text', notes);
         formData.append('help_page_url', helpPageUrl);
@@ -27552,6 +27558,7 @@
       } else {
         apiPost('/api/new-project', {
           project_name: projectName,
+          license: packageLicense,
           interview_filename: primaryFilename,
           generation_notes: notes,
           help_source_text: notes,
