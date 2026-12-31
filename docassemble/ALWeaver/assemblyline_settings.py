@@ -776,6 +776,10 @@ def setting_inventory(source: str) -> Dict[str, List[Dict[str, Any]]]:
             editable = (
                 unrestricted
                 and _literal_template(content)
+                and not any(
+                    isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken))
+                    for token in yaml.scan(body)
+                )
                 and CODE_FIELDS[template].get("kind") in {"text", "url"}
                 and not any(key in parsed for key in ("subject", "target"))
             )
@@ -857,8 +861,9 @@ def _update_template(body: str, value: str) -> str:
             key_indent=key.start_mark.column,
             newline=newline,
         )
-        trailing = fragment[len(fragment.rstrip(" \t\r\n")) :]
-        rendered += trailing
+        # Spaces at the end of a block scalar belong to its old value.
+        # Retain the physical line breaks separating the following YAML.
+        rendered += fragment[len(fragment.rstrip("\r\n")) :]
         updated = body[: node.start_mark.index] + rendered + body[node.end_mark.index :]
         return updated
     raise ValueError("Template content could not be located")

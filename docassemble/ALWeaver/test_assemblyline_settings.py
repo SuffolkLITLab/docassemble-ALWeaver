@@ -495,6 +495,13 @@ code: |+
             updated, source.replace('[\r\n    "en",\r\n    "fr",\r\n  ]', "['es']")
         )
 
+    def test_old_trailing_spaces_do_not_leak_into_new_template_text(self):
+        source = "template: AL_ORGANIZATION_TITLE\ncontent: |-\n  Legal Aid  \n"
+        self.assertEqual(
+            update_settings(source, {"AL_ORGANIZATION_TITLE": "New Aid"}),
+            source.replace("Legal Aid  ", "New Aid"),
+        )
+
     def test_literal_template_is_edited_in_place(self):
         source = "# keep\ntemplate: AL_ORGANIZATION_TITLE\ncontent: |-\n  Legal Aid\n---\ncode: |\n  unrelated = 1\n"
         result = read_settings(source)
@@ -514,6 +521,7 @@ code: |+
 
     def test_dynamic_templates_nested_shared_and_duplicate_assignments_are_manual(self):
         sources = [
+            "template: AL_ORGANIZATION_TITLE\ncontent: &title Local\nother: *title\n",
             "if: use_local\ntemplate: AL_ORGANIZATION_TITLE\ncontent: Local\n",
             'if: use_local\ncode: |\n  AL_ORGANIZATION_TITLE = "Local"\n',
             'generic object: Individual\ncode: |\n  AL_ORGANIZATION_TITLE = "Local"\n',
