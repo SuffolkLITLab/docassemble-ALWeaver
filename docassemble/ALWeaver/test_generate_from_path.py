@@ -17,6 +17,7 @@ from .interview_generator import (
     _LocalFile,
     generate_interview_from_path,
     generate_interview_artifacts,
+    _rewrite_baked_next_steps_xml,
     _rewrite_next_steps_xml,
     _ensure_unique_question_ids,
     _with_progress_markers,
@@ -37,6 +38,17 @@ class TestGenerateInterviewFromPath(unittest.TestCase):
 
         self.assertIn("al_next_steps_what_happens_if_i_win", rewritten)
         self.assertNotIn("interview.custom_next_steps_instructions", rewritten)
+        self.assertEqual(rewritten.count("<w:r>"), 2)
+
+    def test_next_steps_baked_rewrite_handles_expressions_split_across_word_runs(self):
+        xml = (
+            '<w:document xmlns:w="word"><w:body><w:p>'
+            "<w:r><w:t>{{p qr_</w:t></w:r>"
+            "<w:r><w:t>code(interview.next_steps_help_url) | markdown }}</w:t></w:r>"
+            "</w:p></w:body></w:document>"
+        )
+        rewritten = _rewrite_baked_next_steps_xml(xml)
+        self.assertNotIn("markdown", rewritten)
         self.assertEqual(rewritten.count("<w:r>"), 2)
 
     def _run_dayamlchecker(self, yaml_path: str) -> None:
@@ -661,6 +673,10 @@ question: |
                 include_next_steps=True,
                 interview_overrides={
                     "state": "MA",
+                    "next_steps_document_title": "completed request",
+                    "custom_next_steps_instructions": {
+                        "what_happens_next": "Contact the clerk for a hearing date",
+                    },
                     "jurisdiction": "NAM-US-US+MA",
                 },
             )
@@ -689,11 +705,23 @@ question: |
             self.assertTrue(runtime_template.exists())
             with zipfile.ZipFile(runtime_template) as generated_docx:
                 document_xml = generated_docx.read("word/document.xml").decode("utf-8")
-            self.assertIn("al_next_steps_document_title", document_xml)
-            self.assertIn("al_next_steps_what_happens_if_i_win", document_xml)
+            with zipfile.ZipFile(result.package_zip_path) as package_zip:
+                packaged_name = next(
+                    name
+                    for name in names
+                    if name.endswith(
+                        "/data/templates/test_docx_no_pdf_field_names_next_steps.docx"
+                    )
+                )
+                self.assertEqual(
+                    package_zip.read(packaged_name), runtime_template.read_bytes()
+                )
+            self.assertIn("completed request", document_xml)
+            self.assertIn("Contact the clerk for a hearing date.", document_xml)
+            self.assertNotIn("Contact the clerk for a hearing date", yaml_text)
+            self.assertNotIn("al_next_steps_", document_xml)
             self.assertNotIn("interview.custom_next_steps_instructions", document_xml)
-            yaml_text = Path(result.yaml_path).read_text(encoding="utf-8")
-            self.assertIn("id: alweaver assemblyline settings", yaml_text)
+            self.assertNotIn("id: alweaver assemblyline settings", yaml_text)
             self.assertIn("al_next_steps_enabled = True", yaml_text)
             self.assertTrue(
                 any(

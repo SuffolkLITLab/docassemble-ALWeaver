@@ -645,8 +645,23 @@ def read_settings(source: str) -> Dict[str, Any]:
         if not all(item["editable"] for item in entries):
             computed[key] = entry["block_id"]
 
+    # Earlier generated shells read text from YAML. New documents store
+    # those sections directly in Word, so only offer existing text settings.
+    schema = copy.deepcopy(SETTINGS_SCHEMA)
+    section = next(item for item in schema if item["id"] == "next_steps")
+    legacy_keys = {field["key"] for field in section["fields"]} - {
+        "al_next_steps_enabled"
+    }
+    hidden = legacy_keys - sources.keys()
+    section["fields"] = [
+        field for field in section["fields"] if field["key"] not in hidden
+    ]
+    for key in hidden:
+        values.pop(key)
+
     return {
-        "schema": copy.deepcopy(SETTINGS_SCHEMA),
+        "schema": schema,
+        "legacy_next_steps": bool(legacy_keys & sources.keys()),
         "values": values,
         "sources": sources,
         "computed": computed,
@@ -658,7 +673,7 @@ def read_settings(source: str) -> Dict[str, Any]:
                 "source": _setting_block(key, field["default"]),
             }
             for key, field in CODE_FIELDS.items()
-            if not inventory[key]
+            if not inventory[key] and key not in hidden
         ],
         "docs_url": DOCS_URL,
         "explainer": PANEL_EXPLAINER,
@@ -1101,6 +1116,8 @@ def update_settings(source: str, submitted: Mapping[str, Any]) -> str:
 
     settings = read_settings(source)
     current = settings["values"]
+    if set(submitted) - current.keys():
+        raise ValueError("Edit next steps text directly in the Word document")
     computed: Dict[str, str] = settings["computed"]
     metadata_updates: Dict[str, Any] = {}
     code_updates: Dict[str, Any] = {}
