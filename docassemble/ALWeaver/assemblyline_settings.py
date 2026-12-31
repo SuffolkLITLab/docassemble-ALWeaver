@@ -3,20 +3,21 @@
 AssemblyLine has two distinct setting families: publishing metadata stored in a
 ``metadata`` document, and exact-name Python variables normally defined in
 ``code`` blocks.  This module keeps that distinction explicit and writes the
-latter to one Weaver-owned block so the graphical editor never has to guess
-which arbitrary author code it is allowed to replace.
+latter in their existing source blocks, adding individual definitions only
+when requested. Source locations and insertion snippets also support manual edits.
 """
 
 from __future__ import annotations
 
 import ast
 import copy
+import json
 import re
-from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import yaml
 
-MANAGED_BLOCK_ID = "alweaver assemblyline settings"
+CODE_DOCUMENT_ID = "code or template blocks"
 DOCS_URL = (
     "https://assemblyline.suffolklitlab.org/docs/components/AssemblyLine/"
     "magic_variables/"
@@ -490,9 +491,9 @@ _DOCUMENT_DESCRIPTIONS = {
         "the interview's metadata block, read by AssemblyLine and by publishing "
         "sites"
     ),
-    MANAGED_BLOCK_ID: (
-        "a code block Weaver owns and rewrites in full; your own code blocks are "
-        "never touched"
+    CODE_DOCUMENT_ID: (
+        "existing code or template blocks, edited in place; missing settings get "
+        "individual blocks"
     ),
 }
 
@@ -516,9 +517,9 @@ def _section_documents(section: Mapping[str, Any]) -> List[Dict[str, str]]:
     if scopes & {None, "both"}:
         documents.append(
             {
-                "id": MANAGED_BLOCK_ID,
+                "id": CODE_DOCUMENT_ID,
                 "kind": "code",
-                "description": _DOCUMENT_DESCRIPTIONS[MANAGED_BLOCK_ID],
+                "description": _DOCUMENT_DESCRIPTIONS[CODE_DOCUMENT_ID],
             }
         )
     return documents
@@ -529,7 +530,7 @@ for _section in SETTINGS_SCHEMA:
 del _section
 
 
-_SEPARATOR_RE = re.compile(r"(?m)^---[ \t]*(?:\r?\n|$)")
+_SEPARATOR_RE = re.compile(r"(?m)^---[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)")
 
 
 def _documents(source: str) -> List[Tuple[int, int, str]]:
@@ -540,80 +541,6 @@ def _documents(source: str) -> List[Tuple[int, int, str]]:
         start = match.end()
     result.append((start, len(source), source[start:]))
     return result
-
-
-def _code_assignments(code: str) -> Dict[str, Tuple[Any, bool]]:
-    """Every supported setting this code assigns, and whether it is a literal.
-
-    A setting the author computes -- ``al_form_type = form_type_for(case)`` --
-    is reported as its source text with ``False``. The panel can display that,
-    but it must never write it back: rendering it as a value would turn working
-    code into a string.
-    """
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return {}
-    result: Dict[str, Tuple[Any, bool]] = {}
-    for node in tree.body:
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        value_node = node.value
-        if value_node is None:
-            continue
-        try:
-            value = ast.literal_eval(value_node)
-            is_literal = True
-        except (ValueError, TypeError):
-            value = ast.get_source_segment(code, value_node) or ""
-            is_literal = False
-        for target in targets:
-            if isinstance(target, ast.Name) and target.id in CODE_FIELDS:
-                result[target.id] = (value, is_literal)
-    return result
-
-
-def _literal_assignments(code: str) -> Dict[str, Any]:
-    return {key: value for key, (value, _literal) in _code_assignments(code).items()}
-
-
-def _rewrite_code_assignment(code: str, key: str, rendered: str) -> Optional[str]:
-    """Replace the right-hand side of ``key = ...`` in a block of Python.
-
-    Only the value expression is touched, so comments, ordering, and every other
-    statement in the block survive. Returns None when the name is not assigned
-    here, so the caller can fall back to Weaver's own block.
-    """
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return None
-
-    # ast column offsets are UTF-8 byte offsets, so the edit is done on bytes.
-    data = code.encode("utf-8")
-    line_starts = [0]
-    for line in code.splitlines(keepends=True):
-        line_starts.append(line_starts[-1] + len(line.encode("utf-8")))
-
-    for node in reversed(tree.body):
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        value_node = node.value
-        if value_node is None:
-            continue
-        if not any(
-            isinstance(target, ast.Name) and target.id == key for target in targets
-        ):
-            continue
-        if value_node.end_lineno is None or value_node.end_col_offset is None:
-            return None
-        start = line_starts[value_node.lineno - 1] + value_node.col_offset
-        end = line_starts[value_node.end_lineno - 1] + value_node.end_col_offset
-        updated = data[:start] + rendered.encode("utf-8") + data[end:]
-        return updated.decode("utf-8")
-    return None
 
 
 def _code_scalar_span(body: str) -> Optional[Tuple[int, int]]:
@@ -634,116 +561,51 @@ def _code_scalar_span(body: str) -> Optional[Tuple[int, int]]:
     return None
 
 
-def _render_code_scalar(original: str, code: str, newline: str) -> Optional[str]:
-    """Re-render a ``code:`` block scalar around new code text.
-
-    The header -- and any chomping indicator on it -- is copied from what was
-    there, and every content line is re-indented to the depth the block already
-    used, so the only thing that changes is the code itself.
-    """
-    header, separator, remainder = original.partition("\n")
-    header = header.strip()
-    if not separator or not header.startswith("|"):
-        # Not a literal block scalar; rewriting it is not safe to guess at.
-        return None
-    indent = ""
-    for line in remainder.splitlines():
-        if line.strip():
-            indent = line[: len(line) - len(line.lstrip())]
+def _patch_code_scalar(original: str, key: str, rendered: str) -> str:
+    """Patch only an AST value's physical bytes inside a YAML literal scalar."""
+    if not original.startswith("|"):
+        raise ValueError("Edit this setting directly in its code block")
+    code = yaml.safe_load("code: " + original)["code"]
+    tree = ast.parse(code)
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", original)
+    code_lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+", code)
+    # The YAML header occupies line zero; Python line numbers begin at one.
+    for node in tree.body:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if not any(
+            isinstance(target, ast.Name) and target.id == key for target in targets
+        ):
+            continue
+        value = node.value
+        if value is None or value.end_lineno is None or value.end_col_offset is None:
             break
-    if not indent:
-        return None
-    rendered_lines = [
-        indent + line if line.strip() else "" for line in code.split("\n")
-    ]
-    while rendered_lines and not rendered_lines[-1]:
-        rendered_lines.pop()
-    trailing = newline if original.endswith(("\n", "\r")) else ""
-    return header + newline + newline.join(rendered_lines) + trailing
+
+        def offset(line_number: int, byte_column: int) -> int:
+            decoded = code_lines[line_number - 1].rstrip("\r\n")
+            physical = lines[line_number].rstrip("\r\n")
+            indent = len(physical) - len(decoded)
+            column = len(decoded.encode("utf-8")[:byte_column].decode("utf-8"))
+            return sum(len(line) for line in lines[:line_number]) + indent + column
+
+        start = offset(value.lineno, value.col_offset)
+        end = offset(value.end_lineno, value.end_col_offset)
+        return original[:start] + rendered + original[end:]
+    raise ValueError(f"Could not locate assignment for {key}")
 
 
-def rewrite_external_code_assignments(
-    source: str, values: Mapping[str, Any], changed: Set[str]
-) -> Tuple[str, Set[str]]:
-    """Update changed settings in whichever author-owned block already assigns them.
-
-    Two rules, and the second matters as much as the first:
-
-    * A setting the author already assigns in their own block is updated
-      *there*. Writing Weaver's copy as well would leave two blocks assigning
-      one name and the winner decided by document order, so every key this
-      finds is left out of the managed block whether or not it changed.
-    * Only values the author actually changed on the panel are rewritten.
-      Rewriting the rest would re-quote literals the author wrote by hand, and
-      would flatten a computed value -- ``al_form_type = form_type_for(case)``
-      reaches the panel as its source text, and writing that back through
-      ``repr()`` would turn working code into a string.
-
-    Returns the updated source and every key now owned by an author's block.
-    """
-    handled: Set[str] = set()
-    updated_source = source
-    # Later documents are rewritten first so earlier spans stay valid.
-    for start, end, body in reversed(_documents(updated_source)):
-        try:
-            parsed = yaml.safe_load(body)
-        except yaml.YAMLError:
-            continue
-        if not isinstance(parsed, dict) or parsed.get("id") == MANAGED_BLOCK_ID:
-            continue
-        code = parsed.get("code")
-        if not isinstance(code, str):
-            continue
-        assigned = set(_literal_assignments(code)) & set(values)
-        if not assigned:
-            continue
-
-        to_rewrite = assigned & changed
-        if not to_rewrite:
-            # Nothing to write, but the author still owns these names.
-            handled |= assigned
-            continue
-
-        span = _code_scalar_span(body)
-        if span is None:
-            continue
-
-        newline = "\r\n" if "\r\n" in body else "\n"
-        rewritten = code
-        rewritten_keys: Set[str] = set()
-        for key in sorted(to_rewrite):
-            replacement = _rewrite_code_assignment(
-                rewritten, key, _render_code_value(key, values[key])
-            )
-            if replacement is not None:
-                rewritten = replacement
-                rewritten_keys.add(key)
-        if not rewritten_keys:
-            handled |= assigned
-            continue
-
-        scalar_start, scalar_end = span
-        new_scalar = _render_code_scalar(
-            body[scalar_start:scalar_end], rewritten, newline
-        )
-        if new_scalar is None:
-            continue
-        new_body = body[:scalar_start] + new_scalar + body[scalar_end:]
-
-        # Refuse a patch that does not read back as the values just written.
-        try:
-            reparsed = yaml.safe_load(new_body)
-        except yaml.YAMLError:
-            continue
-        if not isinstance(reparsed, dict) or not isinstance(reparsed.get("code"), str):
-            continue
-        read_back = _literal_assignments(reparsed["code"])
-        if any(read_back.get(key) != values[key] for key in rewritten_keys):
-            continue
-
-        updated_source = updated_source[:start] + new_body + updated_source[end:]
-        handled |= assigned
-    return updated_source, handled
+def _update_code(body: str, key: str, value: Any) -> str:
+    """Edit the known definition's value within its document."""
+    span = _code_scalar_span(body)
+    if span is None:
+        raise ValueError(f"Could not locate code for {key}")
+    start, end = span
+    return (
+        body[:start]
+        + _patch_code_scalar(body[start:end], key, repr(value))
+        + body[end:]
+    )
 
 
 def _metadata(source: str) -> Tuple[Dict[str, Any], Optional[Tuple[int, int, str]]]:
@@ -773,31 +635,48 @@ def read_settings(source: str) -> Dict[str, Any]:
     # for. The panel shows these read-only: it has no value it could safely
     # write, and the author's expression is the real answer.
     computed: Dict[str, str] = {}
-    for _start, _end, body in _documents(source):
-        try:
-            parsed = yaml.safe_load(body)
-        except yaml.YAMLError:
+    inventory = setting_inventory(source)
+    for key, entries in inventory.items():
+        if not entries:
             continue
-        if not isinstance(parsed, dict) or not isinstance(parsed.get("code"), str):
-            continue
-        assignments = _code_assignments(parsed["code"])
-        block_id = str(parsed.get("id") or "code block")
-        for key, (value, is_literal) in assignments.items():
-            values[key] = value
-            sources[key] = block_id
-            if is_literal:
-                computed.pop(key, None)
-            else:
-                computed[key] = block_id
+        entry = entries[-1]
+        values[key] = entry["value"]
+        sources[key] = entry["block_id"]
+        if not all(item["editable"] for item in entries):
+            computed[key] = entry["block_id"]
+
+    # Earlier generated shells read text from YAML. New documents store
+    # those sections directly in Word, so only offer existing text settings.
+    schema = copy.deepcopy(SETTINGS_SCHEMA)
+    section = next(item for item in schema if item["id"] == "next_steps")
+    legacy_keys = {field["key"] for field in section["fields"]} - {
+        "al_next_steps_enabled"
+    }
+    hidden = legacy_keys - sources.keys()
+    section["fields"] = [
+        field for field in section["fields"] if field["key"] not in hidden
+    ]
+    for key in hidden:
+        values.pop(key)
 
     return {
-        "schema": copy.deepcopy(SETTINGS_SCHEMA),
+        "schema": schema,
+        "legacy_next_steps": bool(legacy_keys & sources.keys()),
         "values": values,
         "sources": sources,
         "computed": computed,
+        "inventory": inventory,
+        "missing": [
+            {
+                "key": key,
+                "kind": "code",
+                "source": _setting_block(key, field["default"]),
+            }
+            for key, field in CODE_FIELDS.items()
+            if not inventory[key] and key not in hidden
+        ],
         "docs_url": DOCS_URL,
         "explainer": PANEL_EXPLAINER,
-        "managed_block_id": MANAGED_BLOCK_ID,
         "metadata_document_id": METADATA_DOCUMENT_ID,
     }
 
@@ -830,82 +709,179 @@ def _coerce_value(field: Mapping[str, Any], value: Any) -> Any:
     return value
 
 
-def _render_code_value(key: str, value: Any) -> str:
-    """One setting as the Python source that assigns it."""
-    if CODE_FIELDS[key].get("kind") == "python":
-        rendered = str(value or "None")
-        try:
-            ast.parse(rendered, mode="eval")
-        except SyntaxError as exc:
-            raise ValueError(
-                f"{CODE_FIELDS[key]['label']} is not valid Python"
-            ) from exc
-        return rendered
-    return repr(value)
+def _setting_block(key: str, value: Any) -> str:
+    """A standalone definition, also offered in the missing-setting inventory."""
+    return f"id: {key}\ninitial: True\ncode: |\n  {key} = {value!r}\n"
 
 
-def _managed_block(
-    values: Mapping[str, Any],
-    elsewhere: Optional[Set[str]] = None,
-    computed: Optional[Mapping[str, str]] = None,
-) -> str:
-    lines = [
-        f"id: {MANAGED_BLOCK_ID}",
-        "initial: True",
-        "code: |",
-        "  # Managed by the graphical AssemblyLine settings editor.",
-    ]
-    for key in CODE_FIELDS:
-        if key not in values:
-            continue
-        lines.append(f"  {key} = {_render_code_value(key, values[key])}")
-    for key in sorted(elsewhere or ()):
-        # Say where a setting went instead of leaving a silent gap here.
-        lines.append(f"  # {key} is set in one of your own code blocks, not here.")
-    for key in sorted(computed or ()):
-        lines.append(f"  # {key} is computed by your own code, and is left alone.")
-    return "\n".join(lines) + "\n"
-
-
-def _replace_or_insert_managed(source: str, block: str) -> str:
+def _insert_block(source: str, block: str) -> str:
     newline = "\r\n" if "\r\n" in source else "\n"
     block = block.replace("\n", newline)
-    for start, end, body in _documents(source):
-        try:
-            parsed = yaml.safe_load(body)
-        except yaml.YAMLError:
-            continue
-        if isinstance(parsed, dict) and parsed.get("id") == MANAGED_BLOCK_ID:
-            leading = body[: len(body) - len(body.lstrip("\r\n"))]
-            trailing = body[len(body.rstrip("\r\n")) :]
-            return (
-                source[:start]
-                + leading
-                + block.rstrip("\r\n")
-                + trailing
-                + source[end:]
-            )
-
-    # Put initial settings before the first mandatory block. Existing document
-    # bytes are otherwise untouched.
-    insertion = None
     for start, _end, body in _documents(source):
         try:
             parsed = yaml.safe_load(body)
         except yaml.YAMLError:
             continue
         if isinstance(parsed, dict) and parsed.get("mandatory") is True:
-            insertion = start
-            break
-    document = block.rstrip("\r\n") + newline + "---" + newline
-    if insertion is None:
-        prefix = source
-        if prefix and not prefix.endswith(("\n", "\r")):
-            prefix += newline
-        if prefix:
-            prefix += "---" + newline
-        return prefix + block
-    return source[:insertion] + document + source[insertion:]
+            return source[:start] + block + "---" + newline + source[start:]
+    prefix = source
+    if prefix and not prefix.endswith(("\n", "\r")):
+        prefix += newline
+    if prefix and _documents(prefix)[-1][2].strip():
+        prefix += "---" + newline
+    return prefix + block
+
+
+def _literal_template(content: Any) -> bool:
+    """Whether a template contains text rather than executable Mako syntax."""
+    return (
+        isinstance(content, str)
+        and not any(token in content for token in ("${", "<%"))
+        and not re.search(r"(?m)^\s*(?:%|##)", content)
+    )
+
+
+def _module_assignments(tree: ast.AST) -> List[ast.AST]:
+    """Assignments in module scope, including conditional suites, in source order."""
+    nodes: List[ast.AST] = []
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+        ):
+            return
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            nodes.append(node)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return sorted(
+        nodes,
+        key=lambda node: (getattr(node, "lineno", 0), getattr(node, "col_offset", 0)),
+    )
+
+
+def setting_inventory(source: str) -> Dict[str, List[Dict[str, Any]]]:
+    """Locate definitions, including ones requiring manual edits.
+
+    Offsets refer to the submitted source, including files with anonymous or
+    duplicate block IDs. Nested, shared and duplicate assignments are read-only.
+    """
+    found: Dict[str, List[Dict[str, Any]]] = {key: [] for key in CODE_FIELDS}
+    for start, end, body in _documents(source):
+        try:
+            parsed = yaml.safe_load(body)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        base = {
+            "start": start,
+            "end": end,
+            "block_id": str(parsed.get("id") or parsed.get("template") or "code block"),
+        }
+        unrestricted = not any(
+            key in parsed
+            for key in ("if", "generic object", "language", "validation code")
+        )
+        template = parsed.get("template")
+        if isinstance(template, str) and template in found:
+            content = parsed.get("content")
+            editable = (
+                unrestricted
+                and _literal_template(content)
+                and not any(
+                    isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken))
+                    for token in yaml.scan(body)
+                )
+                and CODE_FIELDS[template].get("kind") in {"text", "url"}
+                and not any(key in parsed for key in ("subject", "target"))
+            )
+            if not isinstance(content, str):
+                content = str(content)
+            found[template].append(
+                {**base, "kind": "template", "editable": editable, "value": content}
+            )
+        code = parsed.get("code")
+        if not isinstance(code, str):
+            continue
+        try:
+            tree = ast.parse(code)
+        except SyntaxError:
+            continue
+        span = _code_scalar_span(body)
+        # YAML treats these as line boundaries but Python does not; their
+        # de-indentation cannot use the ordinary Python-to-YAML line mapping.
+        literal_scalar = bool(
+            span
+            and body[span[0] : span[1]].startswith("|")
+            and not any(char in code for char in ("\u2028", "\u2029", "\x85"))
+        )
+        for node in _module_assignments(tree):
+            if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                continue
+            if node.value is None:
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = {
+                n.id
+                for target in targets
+                for n in ast.walk(target)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+            }
+            for key in names & found.keys():
+                try:
+                    value = ast.literal_eval(node.value)
+                    if json.loads(json.dumps(value, allow_nan=False)) != value:
+                        raise ValueError("The literal is not JSON-compatible")
+                    literal = True
+                except (ValueError, TypeError):
+                    value = ast.get_source_segment(code, node.value) or ""
+                    literal = False
+                editable = (
+                    unrestricted
+                    and literal
+                    and literal_scalar
+                    and node in tree.body
+                    and len(targets) == 1
+                    and isinstance(targets[0], ast.Name)
+                    and not isinstance(node, ast.AugAssign)
+                )
+                found[key].append(
+                    {**base, "kind": "code", "editable": editable, "value": value}
+                )
+    for entries in found.values():
+        if len(entries) > 1:
+            for entry in entries:
+                entry["editable"] = False
+    return found
+
+
+def _update_template(body: str, value: str) -> str:
+    if not _literal_template(value):
+        raise ValueError("Edit dynamic Mako content directly in the template source")
+    root = yaml.compose(body)
+    newline = "\r\n" if "\r\n" in body else "\n"
+    if not isinstance(root, yaml.MappingNode):
+        raise ValueError("Template content could not be located")
+    for key, node in root.value:
+        if key.value != "content":
+            continue
+        fragment = body[node.start_mark.index : node.end_mark.index]
+        rendered = _metadata_value_fragment(
+            value,
+            value_node=node,
+            original_fragment=fragment,
+            key_indent=key.start_mark.column,
+            newline=newline,
+        )
+        # Spaces at the end of a block scalar belong to its old value.
+        # Retain the physical line breaks separating the following YAML.
+        rendered += fragment[len(fragment.rstrip("\r\n")) :]
+        updated = body[: node.start_mark.index] + rendered + body[node.end_mark.index :]
+        return updated
+    raise ValueError("Template content could not be located")
 
 
 def _yaml_scalar(value: Any) -> str:
@@ -931,9 +907,9 @@ def _literal_block_value(
     original_fragment: str = "",
 ) -> str:
     """Render text as a literal block, retaining an existing chomping marker."""
-    header_match = re.match(r"^([|>][1-9]?[+-]?)", original_fragment)
+    header_match = re.match(r"^([|>][^\r\n]*)", original_fragment)
     if header_match:
-        header = header_match.group(1).replace(">", "|", 1)
+        header = "|" + header_match.group(1)[1:]
     else:
         header = "|" if value.endswith(("\n", "\r")) else "|-"
     normalized = value.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
@@ -1013,7 +989,24 @@ def _update_metadata(source: str, updates: Mapping[str, Any]) -> str:
     """Patch changed metadata values without re-serializing the document."""
     _metadata_values, location = _metadata(source)
     if location is None:
-        raise ValueError("No metadata document was found")
+        block = (
+            "metadata:\n"
+            + "\n".join(
+                "  "
+                + key
+                + ": "
+                + _metadata_value_fragment(
+                    value,
+                    value_node=None,
+                    original_fragment="",
+                    key_indent=2,
+                    newline="\n",
+                )
+                for key, value in updates.items()
+            )
+            + "\n"
+        )
+        return _insert_block(source, block)
     start, end, body = location
     metadata_node = _metadata_mapping_node(body)
     if metadata_node is None:
@@ -1123,10 +1116,11 @@ def update_settings(source: str, submitted: Mapping[str, Any]) -> str:
 
     settings = read_settings(source)
     current = settings["values"]
+    if set(submitted) - current.keys():
+        raise ValueError("Edit next steps text directly in the Word document")
     computed: Dict[str, str] = settings["computed"]
     metadata_updates: Dict[str, Any] = {}
-    code_values = {key: current[key] for key in CODE_FIELDS if key not in computed}
-    changed_code: Set[str] = set()
+    code_updates: Dict[str, Any] = {}
     for key, raw_value in submitted.items():
         if key in computed:
             # The interview computes this one. There is no value the panel could
@@ -1138,20 +1132,44 @@ def update_settings(source: str, submitted: Mapping[str, Any]) -> str:
         value = _coerce_value(field, raw_value)
         if key in METADATA_FIELDS and value != current.get(key):
             metadata_updates[key] = value
-        if key in CODE_FIELDS:
-            code_values[key] = value
-            if value != current.get(key):
-                changed_code.add(key)
+        if key in CODE_FIELDS and value != current.get(key):
+            code_updates[key] = value
 
-    updated = _update_metadata(source, metadata_updates) if metadata_updates else source
-    # A setting the author already assigns in their own block is updated there.
-    # Adding Weaver's copy on top would leave two blocks assigning one name.
-    updated, elsewhere = rewrite_external_code_assignments(
-        updated, code_values, changed_code
-    )
-    managed_values = {
-        key: value for key, value in code_values.items() if key not in elsewhere
-    }
-    return _replace_or_insert_managed(
-        updated, _managed_block(managed_values, elsewhere, computed)
-    )
+    # Inventory spans all refer to the original source. Group edits by document
+    # and apply from the end so changing one block cannot invalidate another.
+    documents: Dict[Tuple[int, int], List[Tuple[str, Any, str]]] = {}
+    missing: List[str] = []
+    for key in sorted(code_updates):
+        entries = settings["inventory"][key]
+        if not entries:
+            missing.append(key)
+            continue
+        entry = entries[0]
+        documents.setdefault((entry["start"], entry["end"]), []).append(
+            (key, code_updates[key], entry["kind"])
+        )
+
+    updated = source
+    for (start, end), changes in sorted(documents.items(), reverse=True):
+        body = source[start:end]
+        for key, value, kind in changes:
+            body = (
+                _update_template(body, value)
+                if kind == "template"
+                else _update_code(body, key, value)
+            )
+        # Verify the whole edited block once, including multiple changed values.
+        inventory = setting_inventory(body)
+        for key, value, kind in changes:
+            actual = inventory[key][0]["value"] if inventory[key] else None
+            if kind == "template" and isinstance(actual, str):
+                actual, value = actual.rstrip("\r\n"), value.rstrip("\r\n")
+            if actual != value:
+                raise ValueError(f"Setting {key} did not round-trip safely")
+        updated = updated[:start] + body + updated[end:]
+
+    if metadata_updates:
+        updated = _update_metadata(updated, metadata_updates)
+    for key in missing:
+        updated = _insert_block(updated, _setting_block(key, code_updates[key]))
+    return updated

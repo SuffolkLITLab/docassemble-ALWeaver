@@ -14735,7 +14735,7 @@
         '</code>';
       html +=
         '<span class="editor-tiny"> ' +
-        (document_.kind === 'metadata' ? 'block' : 'code block') +
+        (document_.kind === 'metadata' ? 'block' : '') +
         '</span>';
     });
     html += '</div>';
@@ -14755,7 +14755,7 @@
     var html = '<div class="form-text editor-al-setting-computed">';
     html += '<i class="fa-solid fa-lock me-1" aria-hidden="true"></i>';
     html +=
-      'Your interview works this out while it runs, so there is no stored value for this panel to edit. ';
+      'This definition needs a direct source edit (for example, it is computed, conditional, or defined more than once). ';
     html +=
       'The expression above lives in the <code>' +
       esc(blockId) +
@@ -14769,10 +14769,18 @@
     // This value lives in a block the author wrote, so say so: saving edits it
     // there rather than adding a second assignment of the same name.
     var settings = state.assemblyLineSettings || {};
-    var managedId =
-      settings.managed_block_id || 'alweaver assemblyline settings';
     var source = (settings.sources || {})[field.key];
-    if (!source || source === managedId) return '';
+    if (!source) {
+      var missing = (settings.missing || []).find(function (entry) {
+        return entry.key === field.key;
+      });
+      if (!missing) return '';
+      return (
+        '<details class="form-text editor-al-setting-missing"><summary>Not defined in this file: code to add manually</summary><pre class="mt-2">' +
+        esc(missing.source) +
+        '</pre></details>'
+      );
+    }
     return (
       '<div class="form-text editor-al-setting-external">' +
       '<i class="fa-solid fa-code-branch me-1" aria-hidden="true"></i>' +
@@ -15023,8 +15031,13 @@
         });
         html += '</div>';
         if (section.id === 'next_steps') {
+          var instructions = data.legacy_next_steps
+            ? 'This older document reads its text from the YAML settings above. Replacing it keeps those settings.'
+            : 'To change the instructions, edit the sections directly in the next steps DOCX in Templates. Settings changes leave your Word edits in place.';
           html +=
-            '<div class="alert alert-warning small mt-3 mb-0"><strong>Word document safety:</strong> changing these values updates YAML only and does not overwrite the DOCX shell. If you changed the form type and want the matching standard shell, use the explicit replacement below; Weaver first saves a backup.<div class="mt-2"><button type="button" class="btn btn-sm btn-outline-danger" id="reset-next-steps-template">Back up and replace with standard shell</button></div></div>';
+            '<div class="alert alert-warning small mt-3 mb-0">' +
+            instructions +
+            ' Weaver saves a backup before replacing the document.<div class="mt-2"><button type="button" class="btn btn-sm btn-outline-danger" id="reset-next-steps-template">Back up and replace with standard template</button></div></div>';
         }
       }
       html += '</div></div>';
@@ -15068,7 +15081,9 @@
       var key = input.getAttribute('data-al-setting');
       // A computed setting is displayed but never submitted: its control holds
       // the author's expression as text, which is not a value.
-      if (computed[key]) return;
+      // Browsers normalize multiline input and select values. Only send
+      // controls the author actually edited, preserving untouched source.
+      if (computed[key] || !input.dataset.settingChanged) return;
       var field = null;
       (state.assemblyLineSettings.schema || []).some(function (section) {
         return (section.fields || []).some(function (candidate) {
@@ -20511,7 +20526,7 @@
         '<div class="text-muted small mt-1">Drives party wording and the next-steps document.</div></div>' +
         '<div class="col-md-6"><label class="editor-tiny" for="new-project-user-role">Typical user role</label>' +
         '<select class="form-select form-select-sm mt-1" id="new-project-user-role"><option value="auto">Let Weaver decide</option><option value="plaintiff">Starts the case/request</option><option value="defendant">Responds to it</option><option value="unknown">Ask the user</option></select></div></div>' +
-        '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-include-next-steps" checked><label class="form-check-label editor-tiny" for="new-project-include-next-steps">Include a next steps document</label><div class="text-muted small mt-1">The generated DOCX is a reusable shell. Later settings changes do not overwrite custom Word edits.</div></div>' +
+        '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-include-next-steps" checked><label class="form-check-label editor-tiny" for="new-project-include-next-steps">Include a next steps document</label><div class="text-muted small mt-1">The generated DOCX contains your instructions. Edit its sections directly in Word.</div></div>' +
         '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-enable-navigation" checked><label class="form-check-label editor-tiny" for="new-project-enable-navigation">Enable left navigation</label></div>' +
         '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-separate-main-order"><label class="form-check-label editor-tiny" for="new-project-separate-main-order">Separate main order and interview order blocks</label><div class="text-muted small mt-1">Useful when reusing this form inside another interview. By default, one order block controls the entire interview.</div></div>' +
         '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-copy-baseline-questions" checked><label class="form-check-label editor-tiny" for="new-project-copy-baseline-questions">Copy the AssemblyLine questions about people</label><div class="text-muted small mt-1">Writes editable copies of the name, address, and contact question wording into your interview instead of leaving it in AssemblyLine\'s question library. It does not change how template field labels become variables.</div></div>' +
@@ -26147,7 +26162,7 @@
     if (target.id === 'reset-next-steps-template') {
       if (
         !window.confirm(
-          'Replace the current next steps DOCX with the standard shell for the selected form type? Weaver will keep a backup in Templates.',
+          'Replace the current next steps DOCX with the standard template for the saved form type? Weaver will keep a backup in Templates.',
         )
       )
         return;
@@ -26167,7 +26182,7 @@
               res.data && res.data.backup_filename
                 ? ' Backup: ' + res.data.backup_filename + '.'
                 : '';
-            _showSuccessBanner('Next steps shell replaced.' + backup);
+            _showSuccessBanner('Next steps document replaced.' + backup);
           })
           .catch(function (error) {
             window.alert(
@@ -27687,6 +27702,7 @@
       return;
     }
     if (target.matches('[data-al-setting]')) {
+      target.dataset.settingChanged = 'true';
       state.assemblyLineSettingsDirty = true;
       var settingsSave = document.getElementById('save-assemblyline-settings');
       if (settingsSave) settingsSave.disabled = false;
@@ -27871,6 +27887,7 @@
       return;
     }
     if (target.matches('[data-al-setting]')) {
+      target.dataset.settingChanged = 'true';
       state.assemblyLineSettingsDirty = true;
       var settingsSave = document.getElementById('save-assemblyline-settings');
       if (settingsSave) settingsSave.disabled = false;

@@ -24,6 +24,7 @@ NODE_TESTS = (
     "test_editor_attachments.js",
     "test_editor_order_lookup.js",
     "test_editor_order_empty.js",
+    "test_editor_settings.js",
     "test_editor_order_loops.js",
     "test_editor_dirty_state.js",
     "test_editor_question_label_guard.js",
@@ -1045,6 +1046,13 @@ class TestEditorFrontend(unittest.TestCase):
         source = (Path(__file__).parent / "data/static/editor.js").read_text()
         self.assertIn('id="new-project-main-filename" checked', source)
         self.assertIn("interview_filename: primaryFilename", source)
+
+
+class AssemblyLineSettingsDocumentTest(unittest.TestCase):
+    def test_settings_describe_direct_word_editing(self):
+        source = (Path(__file__).parent / "data/static/editor.js").read_text()
+        self.assertIn("edit the sections directly in the next steps DOCX", source)
+        self.assertNotIn("The generated DOCX is a reusable shell", source)
 
 
 if __name__ == "__main__":
