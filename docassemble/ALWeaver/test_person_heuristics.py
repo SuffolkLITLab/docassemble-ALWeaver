@@ -446,6 +446,13 @@ class TestAutomaticMarking(unittest.TestCase):
             "patient[1].name.first",
         )
 
+    def test_overlapping_inferred_people_match_the_most_specific_prefix(self):
+        fields = self._pdf(["agent1_name_first", "agent_child1_name_first"])
+        self.assertEqual(
+            [field.final_display_var for field in fields],
+            ["agent[0].name.first", "agent_child[0].name.first"],
+        )
+
     def test_a_person_counted_from_zero_is_respelled_from_one(self):
         fields = self._pdf(
             ["patient0_name_first", "patient0_phone_number", "patient1_name_first"]
