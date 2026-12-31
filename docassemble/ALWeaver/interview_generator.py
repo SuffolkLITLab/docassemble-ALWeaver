@@ -9167,11 +9167,37 @@ def _runtime_next_steps_template(source_path: str) -> str:
     Rewrite XML expressions in a temporary copy while leaving the bundled
     source template (used by the question-driven Weaver) untouched.
     """
+    from docx import Document
+
     rewritten = _rewritten_docx(source_path, _rewrite_next_steps_xml)
-    if rewritten is None:
-        with open(source_path, "rb") as source:
-            rewritten = source.read()
-    return _temporary_docx(rewritten)
+    document = Document(io.BytesIO(rewritten) if rewritten is not None else source_path)
+    previous = None
+    for paragraph in document.paragraphs:
+        text = paragraph.text.strip()
+        if text.startswith("{%p"):
+            # Control paragraphs disappear at render time. The final help
+            # section can include a URL and a QR code behind separate guards.
+            continue
+        style = getattr(paragraph.style, "name", None)
+        formatting = paragraph.paragraph_format
+        if style == "List Paragraph":
+            # A loop may emit zero or hundreds of bullets. Break the chain
+            # on both sides and allow even a single long item to flow.
+            formatting.keep_with_next = False
+            formatting.keep_together = False
+            formatting.widow_control = True
+        if style != "Normal" or not text:
+            previous = None
+            continue
+        formatting.keep_together = True
+        formatting.keep_with_next = False
+        if previous is not None:
+            previous.keep_with_next = True
+        previous = formatting
+
+    output = io.BytesIO()
+    document.save(output)
+    return _temporary_docx(output.getvalue())
 
 
 def _rewritten_docx(
