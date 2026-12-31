@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import os
 import re
 import shutil
@@ -29,6 +30,8 @@ __all__ = [
     "rename_project",
 ]
 
+
+RESERVED_MARKER = ".weaver-rights-reserved"
 
 PLAYGROUND_SECTIONS = (
     "playground",
@@ -151,6 +154,7 @@ def prepare_project_github_package(
     dependencies: Optional[Sequence[str]] = None,
     persist_manifest: bool = True,
     require_interview: bool = True,
+    imported_files: Optional[Dict[str, bytes]] = None,
 ) -> Dict[str, Any]:
     """Create/update the package manifest consumed by Docassemble's publisher.
 
@@ -194,7 +198,16 @@ def prepare_project_github_package(
     else:
         manifest.setdefault("dependencies", [])
     manifest.setdefault("description", f"A docassemble project for {project_name}.")
-    manifest.setdefault("license", "MIT License")
+    # A package may have a different name from its Playground project. Only
+    # use the creation choice when the package has no license of its own.
+    if imported_files is not None and "license" not in manifest:
+        manifest.update(_imported_license(imported_files))
+    if "license" not in manifest:
+        manifest["license"] = (
+            "All rights reserved"
+            if os.path.isfile(os.path.join(package_directory, RESERVED_MARKER))
+            else "MIT License"
+        )
     manifest.setdefault(
         "readme", f"# docassemble.{package}\n\nA docassemble extension.\n"
     )
@@ -432,6 +445,42 @@ def _apply_project_files(
         area.finalize()
 
 
+def _imported_license(files: Dict[str, bytes]) -> Dict[str, Any]:
+    """Keep the original notice separate from the native license selector."""
+    from .github_repository import parse_pyproject
+
+    try:
+        project = parse_pyproject(files.get("pyproject.toml", b"").decode("utf-8"))[
+            "project"
+        ]
+    except ValueError:
+        project = {}
+    expression = project.get("license")
+    # Docassemble expands any string containing "MIT" into the MIT grant.
+    # Never pass the contents of an arbitrary license file as the selector.
+    license_name = ""
+    if expression == "MIT":
+        license_name = "MIT License"
+    elif (
+        isinstance(expression, str)
+        and "MIT" not in expression
+        and re.fullmatch(r"[A-Za-z0-9.+-]+", expression)
+    ):
+        license_name = expression
+    if "LICENSE" not in files:
+        return {"license": license_name}
+    notice = files["LICENSE"]
+    if notice.strip() == b"All rights reserved":
+        license_name = "All rights reserved"
+    return {
+        "license": license_name,
+        "weaver_imported_license": {
+            "name": license_name,
+            "content_b64": base64.b64encode(notice).decode("ascii"),
+        },
+    }
+
+
 def import_github_snapshot(
     *, user_id: int, project_name: str, snapshot: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -444,6 +493,7 @@ def import_github_snapshot(
         project_name=project_name,
         package_name=package,
         github_url=str(snapshot["url"]),
+        imported_files=snapshot["files"],
     )
     record_project_github_sync(
         user_id=user_id,
@@ -565,12 +615,19 @@ def get_list_of_projects(user_id: int) -> List[str]:
     )
 
 
-def create_project(user_id: int, project_name: str) -> None:
+def create_project(
+    user_id: int, project_name: str, *, license_choice: str = "MIT"
+) -> None:
+    if license_choice not in ("MIT", "All rights reserved"):
+        raise ValueError("Choose MIT or All rights reserved")
     for section in PLAYGROUND_SECTIONS:
         area = create_saved_file(user_id, fix=True, section=section)
         project_dir = os.path.join(area.directory, project_name)
         if not os.path.isdir(project_dir):
             os.makedirs(project_dir, exist_ok=True)
+        if section == "playgroundpackages" and license_choice == "All rights reserved":
+            with open(os.path.join(project_dir, RESERVED_MARKER), "a"):
+                pass
         placeholder = os.path.join(project_dir, ".placeholder")
         with open(placeholder, "a", encoding="utf-8"):
             os.utime(placeholder, None)

@@ -1511,7 +1511,7 @@ code: |
 code: |
   # Build the dynamic question code to ask about people quantities
   temp_people_quantity_question = []
-  for person in person_candidates:
+  for person in sorted(person_candidates):
     temp_people_quantity_question.append(
       {
         "How many **"
@@ -1994,7 +1994,7 @@ code: |
   # the developer. Switches between target_number and there_are_any list gathering
   # approaches
   objects = DAList("objects", object_type=DAObject, auto_gather=False)
-  for person in person_candidates:
+  for person in sorted(person_candidates):
     new_object = objects.appendObject()
     new_object.name = person
     new_object.type = "ALPeopleList"

@@ -11,6 +11,7 @@ import tempfile
 import tarfile
 import types
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from flask import Flask, session
@@ -740,6 +741,7 @@ class TestNativeGithubCompatibility(unittest.TestCase):
                     b"question: Hello\n",
                 ),
                 ("repo-root/README.md", b"ignored"),
+                ("repo-root/LICENSE", b"All rights reserved"),
             ):
                 info = tarfile.TarInfo(path)
                 info.size = len(content)
@@ -771,7 +773,10 @@ class TestNativeGithubCompatibility(unittest.TestCase):
         self.assertEqual(result["sha"], "commit-sha")
         self.assertEqual(
             result["files"],
-            {"docassemble/PublicForms/data/questions/main.yml": b"question: Hello\n"},
+            {
+                "docassemble/PublicForms/data/questions/main.yml": b"question: Hello\n",
+                "LICENSE": b"All rights reserved",
+            },
         )
         self.assertEqual(len(http.calls), 3)
         self.assertFalse(any("/git/blobs/" in url for url, _method in http.calls))
@@ -1484,6 +1489,76 @@ class TestNativeGithubCompatibility(unittest.TestCase):
             return directory
 
         return fake_make_package_dir, staging_directories
+
+    def test_corrupt_imported_license_stops_generation(self):
+        with self.assertRaisesRegex(ValueError, "saved LICENSE"):
+            docassemble_compat._original_license(
+                {
+                    "license": "MIT License",
+                    "weaver_imported_license": {
+                        "name": "MIT License",
+                        "content_b64": "!",
+                    },
+                }
+            )
+
+    def test_imported_license_survives_download_and_publish(self):
+        from .playground_publish import _imported_license
+        import yaml
+
+        for notice in (
+            b"All rights reserved",
+            b"NO PERMISSION GRANTED. LIMITS APPLY.\r\n",
+            b"MIT License\nCopyright (c) Original Author\n",
+        ):
+            with self.subTest(notice=notice):
+                imported = _imported_license({"LICENSE": notice})
+                info = yaml.safe_load(
+                    yaml.safe_dump(
+                        {**self.PACKAGE_INFO, **json.loads(json.dumps(imported))}
+                    )
+                )
+                args = dict(
+                    package="HousingForms",
+                    project="Housing",
+                    user_id=7,
+                    package_info=info,
+                    author_name="Ada",
+                    author_email="ada@example.com",
+                )
+                builder, _ = self._fake_package_builder(("LICENSE", "README.md"))
+                with patch.object(
+                    docassemble_compat, "_first_webapp_attr", return_value=builder
+                ):
+                    snapshot = docassemble_compat.build_github_package_snapshot(**args)
+                    self.assertEqual(snapshot["LICENSE"]["content"], notice)
+                    native = io.BytesIO()
+                    with zipfile.ZipFile(native, "w", zipfile.ZIP_DEFLATED) as initial:
+                        initial.writestr(
+                            "docassemble-HousingForms/LICENSE", b"generated"
+                        )
+                        initial.writestr(
+                            "docassemble-HousingForms/main.yml", b"# untouched"
+                        )
+                    with (
+                        patch.object(
+                            docassemble_compat,
+                            "_first_webapp_attr",
+                            return_value=lambda *a, **kw: native,
+                        ),
+                        docassemble_compat.build_project_zip(**args) as output,
+                        zipfile.ZipFile(output) as archive,
+                    ):
+                        self.assertEqual(
+                            archive.read("docassemble-HousingForms/LICENSE"), notice
+                        )
+                        self.assertEqual(
+                            archive.read("docassemble-HousingForms/main.yml"),
+                            b"# untouched",
+                        )
+                    self.assertTrue(native.closed)
+                    info["license"] = "Apache-2.0"
+                    self.assertIsNone(docassemble_compat._original_license(info))
 
     def _publish(self, http, builder, **overrides):
         arguments = {

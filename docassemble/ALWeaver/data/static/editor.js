@@ -6240,7 +6240,9 @@
   function setProjectSearchStatus(message, kind) {
     var status = projectSearchElement('project-search-status');
     if (!status) return;
-    status.className = 'alert py-2 mt-3 mb-0 alert-' + (kind || 'secondary');
+    status.className = message
+      ? 'alert py-2 mt-3 mb-0 alert-' + (kind || 'secondary')
+      : '';
     status.textContent = message;
   }
 
@@ -6258,14 +6260,28 @@
     if (caseControl) caseControl.disabled = variableMode;
     if (wordControl) wordControl.disabled = variableMode;
     if (help) {
-      help.textContent = variableMode
+      var modeHelp = variableMode
         ? 'Renames recognized variable references in every interview YAML file. Display text is left alone; ambiguous references stop the whole refactor.'
         : 'Searches interview YAML, templates, modules, static text, and sources. Binary files are skipped.';
+      if (help.textContent.trim() !== modeHelp) help.textContent = modeHelp;
     }
     if (replaceButton)
       replaceButton.textContent = variableMode
         ? 'Rename safely'
         : 'Replace selected';
+    var replacement = projectSearchElement('project-search-replacement');
+    if (replacement) {
+      if (variableMode)
+        replacement.setAttribute(
+          'aria-describedby',
+          'project-search-mode-help',
+        );
+      else replacement.removeAttribute('aria-describedby');
+    }
+    // Discard the count with its preview, but keep replacement recovery links.
+    var status = projectSearchElement('project-search-status');
+    if (_projectSearchData && status && !status.querySelector('button'))
+      setProjectSearchStatus('');
     _projectSearchData = null;
     var results = projectSearchElement('project-search-results');
     if (results) results.innerHTML = '';
@@ -6755,16 +6771,14 @@
 
   function openSourceProjectSearch(name, rename) {
     var open = projectSearchElement('btn-project-search');
-    if (open) open.click();
     projectSearchElement('project-search-query').value = name;
     projectSearchElement('project-search-variable').checked = Boolean(rename);
     projectSearchElement('project-search-replacement').value = '';
     projectSearchElement('project-search-word').checked = true;
     projectSearchElement('project-search-case').checked = true;
-    invalidateProjectSearchPreview();
     updateProjectSearchMode();
-    if (rename) projectSearchElement('project-search-replacement').focus();
-    else runProjectSearch();
+    if (open) open.click();
+    if (!rename) runProjectSearch();
   }
 
   function initProjectSearch() {
@@ -6777,6 +6791,36 @@
     var wordControl = projectSearchElement('project-search-word');
     var results = projectSearchElement('project-search-results');
     var replaceButton = projectSearchElement('project-search-replace');
+    var dialog = projectSearchElement('project-search-modal');
+    if (dialog) {
+      var opener;
+      dialog.addEventListener('show.bs.modal', function () {
+        opener =
+          document.activeElement === document.body
+            ? openButton
+            : document.activeElement;
+      });
+      dialog.addEventListener('shown.bs.modal', function () {
+        // A rename with the old name filled in needs a replacement first.
+        var target =
+          projectSearchIsVariableMode() &&
+          queryControl &&
+          queryControl.value &&
+          replacementControl &&
+          !replacementControl.value
+            ? replacementControl
+            : queryControl;
+        if (target) target.focus();
+      });
+      dialog.addEventListener('hidden.bs.modal', function () {
+        var active = document.activeElement;
+        if (
+          opener &&
+          (!active || active === document.body || dialog.contains(active))
+        )
+          opener.focus();
+      });
+    }
     if (openButton)
       openButton.addEventListener('click', function () {
         if (!state.project) {
@@ -6789,19 +6833,12 @@
         ) {
           _projectSearchData = null;
           if (results) results.innerHTML = '';
-          setProjectSearchStatus(
-            'Enter text to search the current project.',
-            'secondary',
-          );
+          setProjectSearchStatus('');
         }
         var title = projectSearchElement('project-search-title');
         if (title) title.textContent = 'Find and replace — ' + state.project;
         var modal = getOrCreateBootstrapModal('project-search-modal');
         if (modal) modal.show();
-        setTimeout(function () {
-          var query = projectSearchElement('project-search-query');
-          if (query) query.focus();
-        }, 150);
         updateProjectSearchSelection();
       });
     if (form)
@@ -20049,6 +20086,7 @@
   function applyOrderFilter() {
     var timeline = document.getElementById('order-sortable-list');
     if (!timeline) return;
+    if (state.orderBuilderLoading || !state.orderSteps.length) return;
     var query = String(state.orderFilter || '')
       .trim()
       .toLowerCase();
@@ -20136,6 +20174,10 @@
     // cache that temporary empty state under the newly selected block ID;
     // loadOrderStepsForBlock uses the map to decide whether parsing is needed.
     if (!state.orderBuilderLoading) syncActiveOrderStepMap();
+    var loading = state.orderBuilderLoading;
+    var hasSteps = !loading && state.orderSteps.length > 0;
+    var empty = !loading && !hasSteps;
+    if (empty) state.orderFilter = '';
     var activeOrderBlock = getBlockById(state.activeOrderBlockId);
     var orderTargets = getOrderTargets();
     var html = '<div class="editor-order-shell">';
@@ -20184,36 +20226,43 @@
       '<span class="editor-order-block-name">' +
       esc(activeOrderBlock ? activeOrderBlock.id : 'interview_order') +
       '</span>';
-    html += '<span class="editor-order-spacer" aria-hidden="true"></span>';
-    html +=
-      '<label class="visually-hidden" for="order-step-filter">Filter steps</label>';
-    html +=
-      '<input type="search" class="form-control form-control-sm editor-order-filter" id="order-step-filter" placeholder="Filter steps" value="' +
-      esc(state.orderFilter || '') +
-      '">';
+    if (hasSteps) {
+      html += '<span class="editor-order-spacer" aria-hidden="true"></span>';
+      html +=
+        '<label class="visually-hidden" for="order-step-filter">Filter steps</label>';
+      html +=
+        '<input type="search" class="form-control form-control-sm editor-order-filter" id="order-step-filter" placeholder="Filter steps" value="' +
+        esc(state.orderFilter || '') +
+        '">';
+    }
     html += '</div>';
 
     html +=
-      '<div class="editor-card-body"><div class="editor-order-timeline editor-order-drop-list" id="order-sortable-list" data-order-parent-step-id="" data-order-branch="then">';
-    if (state.orderBuilderLoading) {
+      '<div class="editor-card-body"><div class="editor-order-timeline editor-order-drop-list' +
+      (empty ? ' editor-order-timeline-empty' : '') +
+      '" id="order-sortable-list" data-order-parent-step-id="" data-order-branch="then">';
+    if (loading) {
       html +=
-        '<div class="editor-info-box mb-2"><div class="d-flex align-items-center gap-2"><div class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></div><div>Loading interview order...</div></div></div>';
+        '<div class="editor-info-box mb-2"><div class="d-flex align-items-center gap-2" role="status"><div class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></div><div>Loading interview order...</div></div></div>';
+    } else {
+      html += renderOrderStepTree(state.orderSteps, 0, '', 'then');
     }
-    html += renderOrderStepTree(state.orderSteps, 0, '', 'then');
-    html +=
-      '<p class="text-muted small editor-order-filter-empty" id="order-filter-empty" hidden>No matching steps.</p>';
-    if (state.orderSteps.length === 0 && !state.orderBuilderLoading) {
-      if (!activeOrderBlock) {
-        html += '<div class="editor-info-box mb-2">';
+    if (hasSteps) {
+      html +=
+        '<p class="text-muted small editor-order-filter-empty" id="order-filter-empty" hidden>No matching steps.</p>';
+    } else if (empty) {
+      if (activeOrderBlock) {
         html +=
-          '<strong>No interview order block found.</strong> To use the order builder, add a mandatory code block with <code>id: interview_order</code> to your interview. ';
-        html += 'For example:';
+          '<p class="text-muted small editor-order-empty-message">No order steps yet.</p>';
+      } else {
+        html += '<div class="editor-info-box mt-2">';
+        html +=
+          'Choose Insert here or Auto-generate to start. <strong>Save order</strong> creates a mandatory <code class="text-reset">interview_order</code> code block.';
+        html += '<details class="mt-2"><summary>Manual YAML example</summary>';
         html +=
           '<pre class="mt-2 mb-0" style="font-size:0.8125rem">---\nid: interview_order\nmandatory: True\ncode: |\n  # Steps will go here\n  interview_order = True</pre>';
-        html += '</div>';
+        html += '</details></div>';
       }
-      html +=
-        '<p class="text-muted small editor-order-empty-message">No order steps yet. Hover the insert target or auto-generate a draft.</p>';
     }
     html += '</div></div></div>';
 
@@ -20431,6 +20480,10 @@
         '<div class="col-md-6"><label class="editor-tiny" for="new-project-default-state">Default state/province (optional)</label>' +
         '<input class="form-control form-control-sm mt-1" id="new-project-default-state" placeholder="MA">' +
         '<div class="text-muted small mt-1">Preselects the state in address questions and sets the jurisdiction.</div></div></div>' +
+        '<div><label class="editor-tiny" for="new-project-license">Package license</label>' +
+        '<select class="form-select form-select-sm mt-1" id="new-project-license" aria-describedby="new-project-license-help">' +
+        '<option value="MIT">MIT</option><option value="All rights reserved">All rights reserved</option></select>' +
+        '<div class="text-muted small mt-1" id="new-project-license-help">Weaver adds the MIT license or an “All rights reserved” notice to the package’s LICENSE file.</div></div>' +
         '<div><label class="editor-tiny" for="new-project-github-user">Associate with this GitHub username</label>' +
         '<select class="form-select form-select-sm mt-1" id="new-project-github-user" disabled><option value="">Loading GitHub accounts…</option></select>' +
         '<div class="text-muted small mt-1">The GitHub user or organization that will own this interview\'s <code>docassemble-</code> repository. Feedback from people using the interview is filed there as GitHub issues.</div></div>' +
@@ -27401,9 +27454,11 @@
         Boolean(allowAiQuestionsInput && allowAiQuestionsInput.checked);
       _showUploadProgressModal('This may take a minute or two. Please wait.');
 
+      var packageLicense = document.getElementById('new-project-license').value;
       if (_uploadedFiles.length > 0) {
         var formData = new FormData();
         formData.append('project_name', projectName);
+        formData.append('license', packageLicense);
         formData.append('generation_notes', notes);
         formData.append('help_source_text', notes);
         formData.append('help_page_url', helpPageUrl);
@@ -27552,6 +27607,7 @@
       } else {
         apiPost('/api/new-project', {
           project_name: projectName,
+          license: packageLicense,
           interview_filename: primaryFilename,
           generation_notes: notes,
           help_source_text: notes,

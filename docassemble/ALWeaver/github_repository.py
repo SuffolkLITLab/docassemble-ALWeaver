@@ -908,6 +908,14 @@ def _standard_pyproject(text: Optional[str]) -> Optional[Dict[str, Any]]:
     build_system = data.get("build-system", {})
     tool = data.get("tool", {})
     project = data["project"]
+    # A table or compound license cannot round-trip through Docassemble's
+    # single-token field. Keep this pyproject as author-edited instead.
+    license_value = project.get("license")
+    if license_value is not None and (
+        not isinstance(license_value, str)
+        or _license_expression(license_value) != license_value
+    ):
+        return None
     requires = (
         build_system.get("requires", []) if isinstance(build_system, dict) else None
     )

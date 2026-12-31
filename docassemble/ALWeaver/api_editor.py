@@ -1867,9 +1867,9 @@ def _local_template_field_names(path: str) -> List[str]:
 
         names = [str(field[0]) for field in (read_fields(path) or [])]
     else:
-        from .interview_generator import docx_template_text, get_docx_variables
+        from .interview_generator import docx_template_text, docx_variables_in_order
 
-        names = [str(name) for name in get_docx_variables(docx_template_text(path))]
+        return docx_variables_in_order(docx_template_text(path))
     return list(dict.fromkeys(names))
 
 
@@ -13842,9 +13842,8 @@ def _new_project_from_template(uid: int, request_id: str) -> Response:
             if "interview_filename" in post_data
             else DEFAULT_NEW_INTERVIEW_FILENAME
         )
-    create_project(uid, project_name)
-
     if github_url:
+        create_project(uid, project_name)
         try:
             imported = import_github_snapshot(
                 user_id=uid, project_name=project_name, snapshot=snapshot
@@ -13883,6 +13882,7 @@ def _new_project_from_template(uid: int, request_id: str) -> Response:
             }
         )
 
+    create_project(uid, project_name, license_choice=post_data.get("license", "MIT"))
     # If a template is specified, load its content and write it
     starter_yaml = ""
     if template_id:
@@ -14407,7 +14407,9 @@ def _new_project_from_uploads(
         # Validate and parse every upload before creating a Playground project.
         # A bad encrypted or truncated file should produce a clean request
         # error, not leave an empty project that looks like a partial success.
-        create_project(uid, project_name)
+        create_project(
+            uid, project_name, license_choice=request.form.get("license", "MIT")
+        )
         job_info = _start_new_project_upload_job(
             uid=uid,
             request_id=request_id,

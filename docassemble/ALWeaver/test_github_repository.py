@@ -150,6 +150,19 @@ question: Mentions docassemble.NotADependency in prose
             ],
         )
 
+    def test_import_keeps_license_expressions_native_field_cannot_represent(self):
+        for value in ('"MIT-0"', '"MIT OR Apache-2.0"', '{file="LICENSE"}'):
+            with self.subTest(value=value):
+                self.assertIsNone(
+                    repo._standard_pyproject(f"[project]\nlicense = {value}\n")
+                )
+
+    def test_reserved_package_does_not_declare_mit(self):
+        text = repo.render_pyproject(
+            "HousingForms", {**MANIFEST, "license": "All rights reserved"}, []
+        )
+        self.assertNotIn("license", tomllib.loads(text)["project"])
+
     def test_generated_pyproject_lists_detected_and_added_dependencies(self):
         config = _apply(
             {},
