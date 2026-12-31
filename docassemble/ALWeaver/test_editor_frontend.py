@@ -742,6 +742,24 @@ class TestEditorFrontend(unittest.TestCase):
         self.assertIn('id="editor-all-projects"', template)
         self.assertNotIn('id="project-select"', template)
 
+    def test_project_search_keeps_scope_and_an_empty_live_region(self):
+        template = (self.package_dir / "data/templates/editor.html").read_text()
+        modal = template.split('id="project-search-modal"', 1)[1].split(
+            'id="unsaved-changes-modal"', 1
+        )[0]
+        self.assertNotIn("Current project", modal)
+        self.assertIn('id="project-search-mode-help" aria-live="polite"', modal)
+        self.assertIn('aria-labelledby="project-search-title"', modal)
+        self.assertIn("Binary files are skipped.", modal)
+        self.assertRegex(
+            modal,
+            r'id="project-search-query"\s+aria-describedby="project-search-mode-help"',
+        )
+        self.assertIn(
+            '<div id="project-search-status" role="status" aria-live="polite"></div>',
+            modal,
+        )
+
     def test_compact_navigation_has_only_one_visible_home(self):
         css = (self.package_dir / "data/static/editor.css").read_text()
         wide_rules = css.split("@media (min-width: 576px)", 1)[1]
