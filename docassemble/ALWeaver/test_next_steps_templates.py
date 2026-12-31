@@ -135,7 +135,7 @@ def test_embedded_qr_and_word_edits_survive_runtime(tmp_path, monkeypatch):
         document.add_paragraph("Instructions edited directly in Word.")
         document.save(runtime)
         rendered = DocxTemplate(runtime)
-        environment = Environment(undefined=StrictUndefined)
+        environment = Environment(undefined=StrictUndefined, autoescape=True)
         rendered.render({}, jinja_env=environment)
         output = tmp_path / "runtime.docx"
         rendered.save(output)
