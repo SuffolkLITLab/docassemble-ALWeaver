@@ -7699,7 +7699,7 @@ def editor_api_get_assemblyline_settings() -> Response:
 
 @app.route(f"{EDITOR_BASE_PATH}/api/assemblyline-settings", methods=["POST"])
 def editor_api_save_assemblyline_settings() -> Response:
-    """Atomically update the editor-owned AssemblyLine settings block."""
+    """Atomically update AssemblyLine settings in their existing source blocks."""
     request_id = str(uuid.uuid4())
     if not _editor_auth_check():
         return _auth_fail(request_id)

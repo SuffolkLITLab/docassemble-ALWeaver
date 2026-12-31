@@ -463,6 +463,24 @@ The `next_steps` DOCX files are templates for "next steps" documents that a user
 can print and read after using an interview. They are associated with different
 kinds of interviews that the Weaver can produce.
 
+`assemblyline_settings.py` discovers supported assignments and template
+contents in the current YAML file. `read_settings()` returns an `inventory`
+keyed by setting name: each definition has its document's `start`/`end` source
+offsets, `block_id`, `kind`, `value`, and `editable` status. These offsets belong
+to the returned source revision and must be refreshed after edits. The `missing`
+list contains setting names, block kinds, and standalone `source` snippets for
+manual insertion. The panel exposes those snippets without creating defaults
+merely because the author saves an unrelated setting.
+
+Settings updates patch existing literal Python expressions or template content
+in place. Computed, conditional, shared, duplicate, and unsupported definitions
+remain available for direct source editing. A changed setting that is absent
+gets its own initial code block so `defined()` and `showifdef()` consumers can
+see it immediately; existing legacy managed blocks are patched in place rather
+than replaced. Publishing metadata retains its separate source-preserving
+update path. This contract supports future settings-panel changes without
+requiring a single Weaver-owned settings block.
+
 ### Python modules
 
 - `interview_generator.py` is the primary module containing most of the Python code used by the Weaver

@@ -14735,7 +14735,7 @@
         '</code>';
       html +=
         '<span class="editor-tiny"> ' +
-        (document_.kind === 'metadata' ? 'block' : 'code block') +
+        (document_.kind === 'metadata' ? 'block' : '') +
         '</span>';
     });
     html += '</div>';
@@ -14755,7 +14755,7 @@
     var html = '<div class="form-text editor-al-setting-computed">';
     html += '<i class="fa-solid fa-lock me-1" aria-hidden="true"></i>';
     html +=
-      'Your interview works this out while it runs, so there is no stored value for this panel to edit. ';
+      'This definition needs a direct source edit (for example, it is computed, conditional, or defined more than once). ';
     html +=
       'The expression above lives in the <code>' +
       esc(blockId) +
@@ -14769,10 +14769,18 @@
     // This value lives in a block the author wrote, so say so: saving edits it
     // there rather than adding a second assignment of the same name.
     var settings = state.assemblyLineSettings || {};
-    var managedId =
-      settings.managed_block_id || 'alweaver assemblyline settings';
     var source = (settings.sources || {})[field.key];
-    if (!source || source === managedId) return '';
+    if (!source) {
+      var missing = (settings.missing || []).find(function (entry) {
+        return entry.key === field.key;
+      });
+      if (!missing) return '';
+      return (
+        '<details class="form-text editor-al-setting-missing"><summary>Not defined in this file: code to add manually</summary><pre class="mt-2">' +
+        esc(missing.source) +
+        '</pre></details>'
+      );
+    }
     return (
       '<div class="form-text editor-al-setting-external">' +
       '<i class="fa-solid fa-code-branch me-1" aria-hidden="true"></i>' +
@@ -15068,7 +15076,9 @@
       var key = input.getAttribute('data-al-setting');
       // A computed setting is displayed but never submitted: its control holds
       // the author's expression as text, which is not a value.
-      if (computed[key]) return;
+      // Browsers normalize multiline input and select values. Only send
+      // controls the author actually edited, preserving untouched source.
+      if (computed[key] || !input.dataset.settingChanged) return;
       var field = null;
       (state.assemblyLineSettings.schema || []).some(function (section) {
         return (section.fields || []).some(function (candidate) {
@@ -27687,6 +27697,7 @@
       return;
     }
     if (target.matches('[data-al-setting]')) {
+      target.dataset.settingChanged = 'true';
       state.assemblyLineSettingsDirty = true;
       var settingsSave = document.getElementById('save-assemblyline-settings');
       if (settingsSave) settingsSave.disabled = false;
@@ -27871,6 +27882,7 @@
       return;
     }
     if (target.matches('[data-al-setting]')) {
+      target.dataset.settingChanged = 'true';
       state.assemblyLineSettingsDirty = true;
       var settingsSave = document.getElementById('save-assemblyline-settings');
       if (settingsSave) settingsSave.disabled = false;
