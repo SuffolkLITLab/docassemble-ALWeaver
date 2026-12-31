@@ -15031,8 +15031,13 @@
         });
         html += '</div>';
         if (section.id === 'next_steps') {
+          var instructions = data.legacy_next_steps
+            ? 'This older document reads its text from the YAML settings above. Replacing it keeps those settings.'
+            : 'To change the instructions, edit the sections directly in the next steps DOCX in Templates. Settings changes leave your Word edits in place.';
           html +=
-            '<div class="alert alert-warning small mt-3 mb-0"><strong>Word document safety:</strong> changing these values updates YAML only and does not overwrite the DOCX shell. If you changed the form type and want the matching standard shell, use the explicit replacement below; Weaver first saves a backup.<div class="mt-2"><button type="button" class="btn btn-sm btn-outline-danger" id="reset-next-steps-template">Back up and replace with standard shell</button></div></div>';
+            '<div class="alert alert-warning small mt-3 mb-0">' +
+            instructions +
+            ' Weaver saves a backup before replacing the document.<div class="mt-2"><button type="button" class="btn btn-sm btn-outline-danger" id="reset-next-steps-template">Back up and replace with standard template</button></div></div>';
         }
       }
       html += '</div></div>';
@@ -20521,7 +20526,7 @@
         '<div class="text-muted small mt-1">Drives party wording and the next-steps document.</div></div>' +
         '<div class="col-md-6"><label class="editor-tiny" for="new-project-user-role">Typical user role</label>' +
         '<select class="form-select form-select-sm mt-1" id="new-project-user-role"><option value="auto">Let Weaver decide</option><option value="plaintiff">Starts the case/request</option><option value="defendant">Responds to it</option><option value="unknown">Ask the user</option></select></div></div>' +
-        '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-include-next-steps" checked><label class="form-check-label editor-tiny" for="new-project-include-next-steps">Include a next steps document</label><div class="text-muted small mt-1">The generated DOCX is a reusable shell. Later settings changes do not overwrite custom Word edits.</div></div>' +
+        '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-include-next-steps" checked><label class="form-check-label editor-tiny" for="new-project-include-next-steps">Include a next steps document</label><div class="text-muted small mt-1">The generated DOCX contains your instructions. Edit its sections directly in Word.</div></div>' +
         '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-enable-navigation" checked><label class="form-check-label editor-tiny" for="new-project-enable-navigation">Enable left navigation</label></div>' +
         '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-separate-main-order"><label class="form-check-label editor-tiny" for="new-project-separate-main-order">Separate main order and interview order blocks</label><div class="text-muted small mt-1">Useful when reusing this form inside another interview. By default, one order block controls the entire interview.</div></div>' +
         '<div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" id="new-project-copy-baseline-questions" checked><label class="form-check-label editor-tiny" for="new-project-copy-baseline-questions">Copy the AssemblyLine questions about people</label><div class="text-muted small mt-1">Writes editable copies of the name, address, and contact question wording into your interview instead of leaving it in AssemblyLine\'s question library. It does not change how template field labels become variables.</div></div>' +
@@ -26157,7 +26162,7 @@
     if (target.id === 'reset-next-steps-template') {
       if (
         !window.confirm(
-          'Replace the current next steps DOCX with the standard shell for the selected form type? Weaver will keep a backup in Templates.',
+          'Replace the current next steps DOCX with the standard template for the saved form type? Weaver will keep a backup in Templates.',
         )
       )
         return;
@@ -26177,7 +26182,7 @@
               res.data && res.data.backup_filename
                 ? ' Backup: ' + res.data.backup_filename + '.'
                 : '';
-            _showSuccessBanner('Next steps shell replaced.' + backup);
+            _showSuccessBanner('Next steps document replaced.' + backup);
           })
           .catch(function (error) {
             window.alert(

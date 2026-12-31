@@ -481,6 +481,16 @@ than replaced. Publishing metadata retains its separate source-preserving
 update path. This contract supports future settings-panel changes without
 requiring a single Weaver-owned settings block.
 
+Generation resolves the author's next-step headings and instructions into the
+DOCX itself. Authors subsequently edit those sections in Word through Templates.
+The generated YAML omits fixed instructions. Embedding the QR image directly
+preserves query parameters in the original URL.
+The `al_next_steps_enabled` setting still controls inclusion in the bundle.
+Replacing a document with the standard form-type template is an explicit action
+that backs up the existing DOCX first.
+Older interviews that define next-steps text variables keep their YAML controls
+and use a compatible runtime template when reset.
+
 ### Python modules
 
 - `interview_generator.py` is the primary module containing most of the Python code used by the Weaver

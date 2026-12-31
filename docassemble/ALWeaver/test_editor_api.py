@@ -3193,6 +3193,68 @@ class TestEditorApiFileCreation(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.get_json()["error"]["code"], "revision_conflict")
 
+    def test_reset_backs_up_word_edits_and_preserves_legacy_bindings(self):
+        from docx import Document
+
+        for legacy in (True, False):
+            source = (
+                "code: |\n  al_form_type = 'other'\n  al_next_steps_enabled = True\n"
+                + ("  al_next_steps_document_title = 'motion'\n" if legacy else "")
+                + "---\nattachment:\n  docx template file: form_next_steps.docx\n"
+            )
+            with (
+                self.subTest(legacy=legacy),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(api_editor, "_editor_auth_check", return_value=True),
+                patch.object(api_editor, "_current_user_id", return_value=7),
+                patch.object(api_editor, "playground_read_yaml", return_value=source),
+                patch.object(api_editor, "_editor_storage_directory") as storage,
+                api_editor.app.test_request_context(
+                    "/al/editor/api/next-steps-template/reset",
+                    method="POST",
+                    json={
+                        "project": "default",
+                        "filename": "test.yml",
+                        "confirm_replace": True,
+                    },
+                ),
+            ):
+                path = Path(directory) / "form_next_steps.docx"
+                path.write_bytes(b"prior edits")
+                storage.return_value = (
+                    SimpleNamespace(finalize=lambda: None),
+                    directory,
+                )
+                response = api_editor.editor_api_reset_next_steps_template()
+                self.assertEqual(response.status_code, 200)
+                backup = (
+                    Path(directory) / response.get_json()["data"]["backup_filename"]
+                )
+                self.assertEqual(backup.read_bytes(), b"prior edits")
+                text = "\n".join(p.text for p in Document(path).paragraphs)
+                self.assertEqual("al_next_steps_document_title" in text, legacy)
+
+    def test_next_steps_reset_rejects_computed_form_type_before_writing(self):
+        source = "code: |\n  al_form_type = choose_type(case)\n"
+        with (
+            patch.object(api_editor, "_editor_auth_check", return_value=True),
+            patch.object(api_editor, "_current_user_id", return_value=7),
+            patch.object(api_editor, "playground_read_yaml", return_value=source),
+            patch.object(api_editor, "_editor_storage_directory") as storage,
+        ):
+            with api_editor.app.test_request_context(
+                "/al/editor/api/next-steps-template/reset",
+                method="POST",
+                json={
+                    "project": "default",
+                    "filename": "test.yml",
+                    "confirm_replace": True,
+                },
+            ):
+                response = api_editor.editor_api_reset_next_steps_template()
+        self.assertEqual(response.status_code, 400)
+        storage.assert_not_called()
+
 
 class TestEditorJobReconciliation(unittest.TestCase):
     def reconcile(self, celery_state, *, task_result=None, initial=None):

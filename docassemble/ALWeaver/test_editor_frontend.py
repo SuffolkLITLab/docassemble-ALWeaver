@@ -1048,5 +1048,12 @@ class TestEditorFrontend(unittest.TestCase):
         self.assertIn("interview_filename: primaryFilename", source)
 
 
+class AssemblyLineSettingsDocumentTest(unittest.TestCase):
+    def test_settings_describe_direct_word_editing(self):
+        source = (Path(__file__).parent / "data/static/editor.js").read_text()
+        self.assertIn("edit the sections directly in the next steps DOCX", source)
+        self.assertNotIn("The generated DOCX is a reusable shell", source)
+
+
 if __name__ == "__main__":
     unittest.main()

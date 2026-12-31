@@ -460,6 +460,23 @@ class ComputedSettingTest(unittest.TestCase):
 
 
 class SettingInventoryTest(unittest.TestCase):
+    def test_next_steps_controls_follow_the_document_generation(self):
+        source = "code: |\n  al_next_steps_enabled = True\n"
+        title = "al_next_steps_document_title"
+        for legacy in (False, True):
+            yaml_text = source + (
+                "  al_next_steps_document_title = 'motion'\n" if legacy else ""
+            )
+            result = read_settings(yaml_text)
+            section = next(s for s in result["schema"] if s["id"] == "next_steps")
+            self.assertEqual(result["legacy_next_steps"], legacy)
+            self.assertEqual(title in result["values"], legacy)
+            self.assertEqual(title in [f["key"] for f in section["fields"]], legacy)
+            self.assertNotIn(title, [f["key"] for f in result["missing"]])
+            self.assertEqual(update_settings(yaml_text, result["values"]), yaml_text)
+        with self.assertRaisesRegex(ValueError, "Word document"):
+            update_settings(source, {title: "motion"})
+
     def test_noop_and_metadata_only_save_do_not_materialize_defaults(self):
         self.assertEqual(update_settings(SOURCE, {}), SOURCE)
         self.assertEqual(

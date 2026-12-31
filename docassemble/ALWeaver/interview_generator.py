@@ -9171,12 +9171,118 @@ def _runtime_next_steps_template(source_path: str) -> str:
 
     rewritten = _rewritten_docx(source_path, _rewrite_next_steps_xml)
     document = Document(io.BytesIO(rewritten) if rewritten is not None else source_path)
+    return _save_next_steps_document(document)
+
+
+_NEXT_STEPS_DEFAULTS: Dict[str, Any] = {
+    "intro_prompt": "Your next steps",
+    "title": "",
+    "next_steps_document_title": "your papers",
+    "next_steps_document_concept": "request",
+    "customize_next_steps": True,
+    "custom_next_steps_instructions": {
+        "what_happens_next": "",
+        "what_can_decision_maker_do": "",
+        "what_happens_if_i_win": "",
+    },
+    "next_steps_help_url": "",
+    "next_steps_help_organization": "",
+    "generate_next_steps_qr_code": False,
+}
+
+
+def _bake_next_steps_template(
+    source_path: str, customization: Optional[Mapping[str, Any]] = None
+) -> str:
+    """Resolve author customization now, producing an ordinary editable DOCX.
+
+    The bundled templates are also used by the legacy wizard. Render a copy so
+    their author-time expressions never become dependencies of the interview.
+    """
+    from docxtpl import DocxTemplate, InlineImage
+    from docx.shared import Inches
+    from jinja2 import Environment, StrictUndefined
+
+    values = _NEXT_STEPS_DEFAULTS.copy()
+    values.update(
+        {
+            key: value
+            for key, value in (customization or {}).items()
+            if value is not None
+        }
+    )
+    values["intro_prompt"] = (
+        values["intro_prompt"] or _NEXT_STEPS_DEFAULTS["intro_prompt"]
+    )
+    values.setdefault(
+        "next_steps_document_purpose", values["next_steps_document_concept"]
+    )
+    sections = _NEXT_STEPS_DEFAULTS["custom_next_steps_instructions"]
+    values["custom_next_steps_instructions"] = {
+        **sections,
+        **values["custom_next_steps_instructions"],
+    }
+    rewritten = _rewritten_docx(source_path, _rewrite_baked_next_steps_xml)
+    document = DocxTemplate(io.BytesIO(rewritten) if rewritten else source_path)
+
+    def literal_text(value: Any) -> Any:
+        # Context strings are inserted without a second Jinja evaluation. Quote
+        # delimiter openers now so the live DOCX render prints them literally.
+        return (
+            re.sub(r"\{(?=[{%#])", "{{ '{' }}", value)
+            if isinstance(value, str)
+            else value
+        )
+
+    text_values = {key: literal_text(value) for key, value in values.items()}
+    text_values["custom_next_steps_instructions"] = {
+        key: literal_text(value)
+        for key, value in values["custom_next_steps_instructions"].items()
+    }
+    context: Dict[str, Any] = {
+        "next_steps_qr_image": "",
+        "interview": text_values,
+        "showifdef": lambda name, default="": text_values.get(
+            name.removeprefix("interview."), default
+        ),
+        "fix_punctuation": lambda text: (
+            text
+            if not text or text.rstrip().endswith((".", "!", "?", ":"))
+            else text.rstrip() + "."
+        ),
+    }
+    embed_qr = values["generate_next_steps_qr_code"] and values["next_steps_help_url"]
+    if embed_qr:
+        import qrcode
+
+        # This URL is author-time data. Embed the image directly: passing QR
+        # markup through Docassemble's Markdown-to-DOCX converter can encode
+        # an HTML entity (e.g. &amp;) instead of the original query separator.
+        qr_image = io.BytesIO()
+        qrcode.make(str(values["next_steps_help_url"])).save(qr_image)
+        qr_image.seek(0)
+        context["next_steps_qr_image"] = InlineImage(
+            document, qr_image, width=Inches(0.75)
+        )
+    document.render(
+        context, jinja_env=Environment(undefined=StrictUndefined, autoescape=True)
+    )
+    if embed_qr and document.inline_shapes:
+        # The QR code is the final image in each bundled template.
+        document.inline_shapes[-1]._inline.docPr.set(
+            "descr",
+            f'QR code for more information: {text_values["next_steps_help_url"]}',
+        )
+    return _save_next_steps_document(document)
+
+
+def _save_next_steps_document(document: Any) -> str:
+    """Keep standard sections together and let long custom lists flow."""
     previous = None
     for paragraph in document.paragraphs:
         text = paragraph.text.strip()
         if text.startswith("{%p"):
-            # Control paragraphs disappear at render time. The final help
-            # section can include a URL and a QR code behind separate guards.
+            # The legacy shell still contains runtime control paragraphs.
             continue
         style = getattr(paragraph.style, "name", None)
         formatting = paragraph.paragraph_format
@@ -9186,7 +9292,7 @@ def _runtime_next_steps_template(source_path: str) -> str:
             formatting.keep_with_next = False
             formatting.keep_together = False
             formatting.widow_control = True
-        if style != "Normal" or not text:
+        if style != "Normal" or not (text or paragraph._p.xpath(".//w:drawing")):
             previous = None
             continue
         formatting.keep_together = True
@@ -9272,6 +9378,23 @@ def _rewrite_next_steps_xml(xml_text: str) -> str:
             mistaken_condition,
             "if al_next_steps_what_happens_if_i_win %}",
         )
+
+    return _replace_paragraph_texts(xml_text, paragraphs, logical_values, transformed)
+
+
+def _rewrite_baked_next_steps_xml(xml_text: str) -> str:
+    """Replace template expressions even when Word splits them across runs."""
+    paragraphs, logical_values = _paragraph_texts(xml_text)
+
+    transformed = []
+    for logical in logical_values:
+        if "{{p qr_code(" in logical:
+            logical = "{{ next_steps_qr_image }}"
+        logical = logical.replace(
+            "[ Your local legal aid]",
+            '{{ interview.next_steps_help_organization or "Your local legal aid" }}',
+        )
+        transformed.append(logical)
 
     return _replace_paragraph_texts(xml_text, paragraphs, logical_values, transformed)
 
@@ -9365,8 +9488,7 @@ def docx_with_listed_pronouns(source_path: str) -> Optional[bytes]:
     return _rewritten_docx(source_path, _list_printed_pronouns_in_xml, prefix="word/")
 
 
-def runtime_next_steps_template_for_form_type(form_type: str) -> str:
-    """Build a temporary reusable next-steps shell for an AssemblyLine form type."""
+def _next_steps_template_path(form_type: str) -> str:
     template_map = {
         "starts_case": "next_steps_starts_case.docx",
         "existing_case": "next_steps_existing_case.docx",
@@ -9376,13 +9498,36 @@ def runtime_next_steps_template_for_form_type(form_type: str) -> str:
         "other": "next_steps_other.docx",
     }
     template_name = template_map.get(form_type, "next_steps_other.docx")
-    return _runtime_next_steps_template(_resolve_template_path(template_name))
+    return _resolve_template_path(template_name)
+
+
+def runtime_next_steps_template_for_form_type(form_type: str) -> str:
+    """Reset a legacy document without disconnecting its YAML variables."""
+    return _runtime_next_steps_template(_next_steps_template_path(form_type))
+
+
+def bake_next_steps_template_for_form_type(
+    form_type: str, customization: Optional[Mapping[str, Any]] = None
+) -> str:
+    """Build a customized, directly editable next-steps document."""
+    return _bake_next_steps_template(
+        _next_steps_template_path(form_type), customization
+    )
 
 
 def _assign_next_steps_template(interview: DAInterview) -> None:
     instructions_filename = f"{interview.interview_label}_next_steps.docx"
     interview.instructions = _LocalFile(
-        path=runtime_next_steps_template_for_form_type(interview.form_type),
+        path=bake_next_steps_template_for_form_type(
+            interview.form_type,
+            {
+                key: getattr(interview, key, default)
+                for key, default in {
+                    **_NEXT_STEPS_DEFAULTS,
+                    "next_steps_help_url": getattr(interview, "help_page_url", ""),
+                }.items()
+            },
+        ),
         filename=instructions_filename,
     )
 

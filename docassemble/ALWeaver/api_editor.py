@@ -7782,7 +7782,10 @@ def editor_api_reset_next_steps_template() -> Response:
     if not _editor_auth_check():
         return _auth_fail(request_id)
     try:
-        from .interview_generator import runtime_next_steps_template_for_form_type
+        from .interview_generator import (
+            bake_next_steps_template_for_form_type,
+            runtime_next_steps_template_for_form_type,
+        )
 
         uid = _current_user_id()
         post_data = request.get_json(silent=True) or {}
@@ -7791,8 +7794,12 @@ def editor_api_reset_next_steps_template() -> Response:
         if post_data.get("confirm_replace") is not True:
             raise ValueError("confirm_replace must be true")
         source = playground_read_yaml(uid, project, filename)
-        settings = read_settings(source)["values"]
-        form_type = str(settings.get("al_form_type") or "other")
+        settings = read_settings(source)
+        if "al_form_type" in settings["computed"]:
+            raise ValueError(
+                "The form type is computed or ambiguous; edit the DOCX directly"
+            )
+        form_type = str(settings["values"].get("al_form_type") or "other")
         template_match = re.search(
             r"(?m)^\s*docx template file:\s*([^\s#]+_next_steps\.docx)\s*$",
             source,
@@ -7817,8 +7824,15 @@ def editor_api_reset_next_steps_template() -> Response:
             shutil.copyfile(destination, os.path.join(directory, candidate))
             backup_filename = candidate
 
-        replacement = runtime_next_steps_template_for_form_type(form_type)
-        shutil.copyfile(replacement, destination)
+        replacement = (
+            runtime_next_steps_template_for_form_type(form_type)
+            if settings["legacy_next_steps"]
+            else bake_next_steps_template_for_form_type(form_type)
+        )
+        try:
+            shutil.copyfile(replacement, destination)
+        finally:
+            os.unlink(replacement)
         area.finalize()
         return jsonify(
             {
